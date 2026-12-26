@@ -188,9 +188,3 @@ Status legend: ✅ Exists and usable · ⚠️ Partial / no formal ECSS ID · �
 | Document | File |
 |---|---|
 | Release Notes (per version) | [release/RELEASE_NOTES.md](release/RELEASE_NOTES.md) |
-
----
-
-## Private Documents (`docs/private/`)
-
-Internal documents not for public distribution. Contents are excluded from this index.
