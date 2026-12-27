@@ -77,8 +77,11 @@ SoftwareSerial HC12(HC12RxdPin, HC12TxdPin);
 byte currentMode = MODE_NORMAL;
 
 /* Frame reception state machine */
+#define FRAME_TIMEOUT_MS 20
 byte rx_state = ST_IDLE;
 byte rx_pos   = 0;
+unsigned long lastBinaryByteMs = 0;
+int line_pos = 0;
 
 /* ================================================================
  * CRC-8/MAXIM (Dallas 1-Wire) — matches OBC tlm_crc8()
@@ -374,6 +377,16 @@ void setup()
 
 void loop()
 {
+  /* Abandon a partial binary frame once the line goes quiet.  A reset or
+   * byte loss mid-frame must not leave the state machine stuck waiting for
+   * the remaining bytes across later frames. */
+  if (rx_state != ST_IDLE && (millis() - lastBinaryByteMs) > FRAME_TIMEOUT_MS)
+  {
+    rx_state = ST_IDLE;
+    rx_pos = 0;
+    line_pos = 0;
+  }
+
   /* ---- Serial input: user commands → HC-12 ---- */
   if (currentMode == MODE_AT)
   {
@@ -420,6 +433,8 @@ void loop()
     /* Feed into state machine — if it matches a binary frame, done */
     if (feedByte(b))
     {
+      lastBinaryByteMs = millis();
+      line_pos = 0;
       /* If we just completed a frame, parse it */
       if (rx_state == ST_VERIFY)
       {
@@ -429,8 +444,6 @@ void loop()
     }
 
     /* Not binary — treat as text byte */
-    static int line_pos = 0;
-
     if (b == '\n' || line_pos >= LINE_BUF_SIZE - 1)
     {
       line_buf[line_pos] = '\0';
