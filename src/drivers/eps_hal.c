@@ -6,9 +6,9 @@
  * Overrides the weak eps_hal_read() in eps_monitor.c.
  *
  * Primary source: resistor divider on GPIO26 (ADC0), field-calibrated:
- *   R1 = 235 kΩ  (two 470 kΩ in parallel)
- *   R2 =  98.8 kΩ (measured)
- *   Factor = 3.67  (V_batt / V_ADC from simultaneous DMM reading)
+ *   Measured 2026-12-27: V_batt = 2.84 V, V_ADC = 1.34 V -> factor = 2.12
+ *   (previous board calibration was 3.67; always recalibrate with a DMM
+ *   reading taken at the same time as the ADC node voltage)
  *
  * Only a reading inside the 1S LiPo window (2.5–4.35 V) is trusted as a
  * cell voltage.  When the divider is absent, floating, or reading the
@@ -33,7 +33,7 @@
   #include "ina219.h"
   #include "pico_pins.h"
 
-  #define EPS_DIVIDER_FACTOR 3.67f
+  #define EPS_DIVIDER_FACTOR 2.12f
   #define EPS_ADC_VREF 3.3f
   #define EPS_ADC_FULL_SCALE 4095.0f
   #define EPS_ADC_VBATT_CHANNEL 0
