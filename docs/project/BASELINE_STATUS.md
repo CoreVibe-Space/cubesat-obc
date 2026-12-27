@@ -1,11 +1,10 @@
 # Baseline Status — CubeSat OBC
 
 **Last updated:** 2026-12-27  
-**Repository baseline:** public `main` (sanitized snapshot plus EPS/GS fixes
-through `4f6eaa3`). Historical audit baseline: `dev` `8e4efd8` (2026-07-23).  
+**Repository baseline:** branch `dev` plus EPS/GS fixes backported from public `main` (through `9833f60`). Historical audit baseline: `dev` `8e4efd8d4892bcd78c5b27f628d072f51b89d0f7` (2026-07-23).  
 **Basis:** technical audit and hardware verification sessions (2026-12-19 to
 2026-12-22) plus bench verification 2026-12-27 (parent repository
-`docs/verification_report.md`).
+`cubesat-project` `docs/verification_report.md`).
 
 > This document is the authoritative as-built status summary for the current
 > engineering baseline. The older ECSS document set predates this audit and
