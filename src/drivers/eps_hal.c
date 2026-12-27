@@ -40,26 +40,26 @@
   #define EPS_CELL_MIN_V 2.5f
   #define EPS_CELL_MAX_V 4.35f
 
-  static bool s_adc_configured = false;
+static bool s_adc_configured = false;
 
-  /**
-   * @brief Read the cell-side divider voltage from ADC0 (GPIO26).
-   *
-   * Configures the pin for ADC once (disabling the digital pull-down that
-   * would load the divider) and applies the calibrated divider factor.
-   */
-  static float eps_read_cell_voltage(void)
+/**
+ * @brief Read the cell-side divider voltage from ADC0 (GPIO26).
+ *
+ * Configures the pin for ADC once (disabling the digital pull-down that
+ * would load the divider) and applies the calibrated divider factor.
+ */
+static float eps_read_cell_voltage(void)
+{
+  if (!s_adc_configured)
   {
-    if (!s_adc_configured)
-    {
-      adc_gpio_init(ADC_VBATT_PIN);
-      s_adc_configured = true;
-    }
-    adc_select_input(EPS_ADC_VBATT_CHANNEL);
-    const uint16_t raw = adc_read();
-    const float v_adc = (float)raw * EPS_ADC_VREF / EPS_ADC_FULL_SCALE;
-    return v_adc * EPS_DIVIDER_FACTOR;
+    adc_gpio_init(ADC_VBATT_PIN);
+    s_adc_configured = true;
   }
+  adc_select_input(EPS_ADC_VBATT_CHANNEL);
+  const uint16_t raw = adc_read();
+  const float v_adc = (float)raw * EPS_ADC_VREF / EPS_ADC_FULL_SCALE;
+  return v_adc * EPS_DIVIDER_FACTOR;
+}
 #endif /* PICO_BUILD */
 
 /* Forward declaration of the weak symbol we are overriding (MISRA-C:2012
