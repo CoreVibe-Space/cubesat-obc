@@ -422,7 +422,7 @@ diff --git a/src/arch/posix/csp_system.c b/src/arch/posix/csp_system.c
 index 05d9250a..644cd255 100644
 --- a/src/arch/posix/csp_system.c
 +++ b/src/arch/posix/csp_system.c
-@@ -1,45 +1,64 @@
+@@ -1,45 +1,65 @@
 -#include <csp/csp_hooks.h>
 +#include <csp/csp.h>
  
@@ -436,6 +436,7 @@ index 05d9250a..644cd255 100644
 -#include <csp/csp_debug.h>
 -#else
 -#include <sys/reboot.h>
++#include <sys/reboot.h>
  #include <linux/reboot.h>
 +#include <unistd.h>
  #endif
