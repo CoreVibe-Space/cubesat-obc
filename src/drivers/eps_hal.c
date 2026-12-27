@@ -52,6 +52,7 @@ static float eps_read_cell_voltage(void)
 {
   if (!s_adc_configured)
   {
+    adc_init();
     adc_gpio_init(ADC_VBATT_PIN);
     s_adc_configured = true;
   }
