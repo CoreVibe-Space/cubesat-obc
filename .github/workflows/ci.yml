@@ -84,6 +84,12 @@ jobs:
   # =============================================================================
   codeql-analyze:
     needs: build-test-analyze
+    # CodeQL uploads SARIF to GitHub code scanning, which requires GitHub
+    # Advanced Security on private repositories (the upload fails with
+    # "Code scanning is not enabled for this repository"). Run on public
+    # repositories, or on a private repository when the ENABLE_CODEQL
+    # repository variable is set to 'true' and code scanning is enabled.
+    if: ${{ !github.event.repository.private || vars.ENABLE_CODEQL == 'true' }}
     runs-on: ubuntu-22.04
     permissions:
       security-events: write
