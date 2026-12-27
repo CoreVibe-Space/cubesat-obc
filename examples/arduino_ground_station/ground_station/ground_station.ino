@@ -491,7 +491,7 @@ void parsePowerTest(const String &msg)
     int v = msg.substring(posV + 2, msg.indexOf(' ', posV + 2)).toInt();
     int i = msg.substring(posI + 2, msg.indexOf(' ', posI + 2)).toInt();
     int p = msg.substring(posP + 2, msg.indexOf(' ', posP + 2)).toInt();
-    Serial.print("POWER: V=");
+    Serial.print("[CMD] POWER: V=");
     Serial.print(v);
     Serial.print(" mV, I=");
     Serial.print(i);
@@ -515,7 +515,7 @@ void parseSolarTest(const String &msg)
     int v = msg.substring(posV + 2, msg.indexOf(' ', posV + 2)).toInt();
     int i = msg.substring(posI + 2, msg.indexOf(' ', posI + 2)).toInt();
     int p = msg.substring(posP + 2, msg.indexOf(' ', posP + 2)).toInt();
-    Serial.print("SOLAR PANEL: V=");
+    Serial.print("[CMD] SOLAR: V=");
     Serial.print(v);
     Serial.print(" mV, I=");
     Serial.print(i);
