@@ -1,8 +1,11 @@
 # Baseline Status — CubeSat OBC
 
-**Last updated:** 2026-12-22  
-**Repository baseline:** branch `dev`, commit `8e4efd8d4892bcd78c5b27f628d072f51b89d0f7` (2026-07-23)  
-**Basis:** technical audit and hardware verification sessions (2026-12-19 to 2026-12-22).
+**Last updated:** 2026-12-27  
+**Repository baseline:** public `main` (sanitized snapshot plus EPS/GS fixes
+through `4f6eaa3`). Historical audit baseline: `dev` `8e4efd8` (2026-07-23).  
+**Basis:** technical audit and hardware verification sessions (2026-12-19 to
+2026-12-22) plus bench verification 2026-12-27 (parent repository
+`docs/verification_report.md`).
 
 > This document is the authoritative as-built status summary for the current
 > engineering baseline. The older ECSS document set predates this audit and
@@ -62,7 +65,7 @@ reconstructed from Git.
 | CI | host build/test/static + CodeQL + Coverity | `.github/workflows/ci.yml` does not cross-compile the Pico target |
 | Hardware-in-the-loop | Documented 13 PASS / 1 PARTIAL, **not reproducible from repo** | No raw HIL logs/scripts committed; audit did not run full HIL |
 
-### 3.2 Hardware observations (2026-12-21/22, Pico 2W connected)
+### 3.2 Hardware observations (2026-12-21/22 and 2026-12-27, Pico 2W connected)
 
 | Observation | Value |
 |---|---|
@@ -78,6 +81,11 @@ reconstructed from Git.
 | Actuators | Not yet wired/implemented; PWM/DIR mapping approved (see §4) |
 | SAFE MODE | Logic host-tested; electrical behavior not yet implemented/verified |
 | Post-boot | `GPSHELP` is not a command (prefix match maps it to `GPS`); `POWER_TEST`/`SOLAR_TEST` output observed as above |
+| Battery ADC0 (2026-12-27) | `eps_hal.c` reads ADC0/GPIO26 (divider factor recalibrated to **2.12**: `V_batt=2.84 V` DMM, `V_GPIO26=1.34 V`) inside the 2.5–4.35 V window, else falls back to INA219 0x40 |
+| Battery telemetry (2026-12-27) | Charged 1S cell: `battery_mv` 3956..3965 mV (`vbat 3.96 V`), `obc_battery_soc` 76 %, bus 4824 mV (separate INA219), `mode=3 NOMINAL`. Low cell (2.9 V) correctly reported EMERGENCY/SAFE |
+| `POWER_TEST` / `SOLAR_TEST` (2026-12-27) | `[CMD] POWER: V=4816 mV, I=154 mA, P=741 mW`; `[CMD] SOLAR: V=4340 mV, I=1 mA, P=2 mW` (GS sketch keeps `[CMD]` prefix) |
+| GPS (2026-12-27) | Fix cached (`gps_valid=1`, sats 4..12, alt 24.8 m) but NEO-7M stream stops after boot (`[gps_task] GPS no data timeout`); `GPSSTATS` rx=154, chksum_err=11, fix_valid=17 — live NMEA wiring/antenna pending |
+| GS MCU link (2026-12-27) | Arduino Nano CH340 9600 8N1; 20 ms binary-frame resync timeout after mid-frame resets; full stack parser success 100 % |
 
 ---
 
@@ -157,7 +165,7 @@ These decisions are **design/scope decisions; implementation is pending**.
 | Bootloader dual-slot/golden/OTA | Code + host tests; not flashed/validated in audit |
 | POST | Code; 8/10 observed |
 | Actuators (RW/MTQ PWM/DIR) | HAL code exists but not called from tasks; pending implementation |
-| Battery ADC0 read | Hardware divider validated; firmware still reads INA219 |
+| Battery ADC0 read | Implemented in `eps_hal.c` (factor 2.12, 2.5–4.35 V window, INA219 fallback, `adc_init()` on first tick); validated on charged 1S cell 3.96 V / 76 % SoC |
 | Event logger | Two implementations; **not initialised** in firmware |
 | Payload/camera/radiation/RM3100 | Descoped from current baseline; legacy code remains |
 | SD/FatFs storage | Placeholder/in conflict with W25Q64 CS; not usable |
@@ -216,9 +224,10 @@ The hardware verification plan covers HW-001..HW-018 and requires reproducible
 evidence per test (configuration, instruments, conditions, results, logs and
 conclusion). Current summary: HW-003/HW-005 pending direct sunlight; HW-006
 voltage validated, current pending ammeter; HW-007 hardware divider validated,
-ADC firmware/calibration pending; HW-009 partial GPS fix; HW-015/HW-016 pending
-firmware/bench; HW-017 policy approved, implementation pending; HW-018 pending
-instrumentation.
+ADC firmware implemented and calibrated (factor 2.12; validated 3.96 V / 76 %
+SoC on 2026-12-27); HW-009 partial GPS fix (NEO-7M stream stops after boot);
+HW-015/HW-016 pending firmware/bench; HW-017 policy approved, implementation
+pending; HW-018 pending instrumentation.
 
 ---
 
@@ -226,8 +235,10 @@ instrumentation.
 
 1. Implement Option A pin map, actuator PWM/DIR wiring (`pwm_hal`, TB6612/DRV8833),
    `ACTUATOR_ENABLE` and `safety_outputs_apply()` for SAFE MODE.
-2. Implement ADC0 battery read in `eps_hal.c`/telemetry using
-   `Vbatt_mV = adc_raw × 3300 / 4095 × 2` and correct `battery_mv`.
+2. ADC0 battery read is implemented (`eps_hal.c`: `V_batt = V_ADC × 2.12` when
+   inside the 2.5–4.35 V 1S window, else INA219 fallback; `adc_init()` on the
+   first EPS tick) and validated 2026-12-27; recalibrate the factor with a
+   simultaneous DMM reading if the divider changes.
 3. Initialise one logger implementation and resolve duplicate logger code.
 4. Decide/fix UART1 comms scope (text only vs enable CSP RX), SD/FatFs vs W25Q64 conflict.
 5. Run hardware verification HWs with evidence; update SRS/SDD/ICD/RTM/STR as-built.

@@ -75,9 +75,11 @@ The following are approved scope/design decisions, **not yet fully implemented**
 - **SRAM usage is high**: `.bss ≈ 429 KB` plus 128 KB FreeRTOS heap on a
   520 KB device; two 128 KB static payload image buffers are the main
   contributors (payload/camera descoped from current baseline).
-- **Battery voltage** currently comes from the INA219 load/bus measurement in
-  firmware; the ADC0 divider (`100k/100k + 100nF`) is validated in hardware
-  but its firmware readout is pending.
+- **Battery voltage** is read from the GPIO26/ADC0 divider (`100k/100k +
+  100nF`, field-calibrated factor 2.12) when the reading falls inside the
+  2.5–4.35 V 1S window, with fallback to the INA219 0x40 system-bus voltage
+  otherwise (`eps_hal.c`; `adc_init()` runs on the first EPS tick). Validated
+  on a charged 1S cell (`battery_mv` 3.96 V, `obc_battery_soc` 76 %).
 - **SD/FatFs storage path** is a placeholder and shares the W25Q64 chip-select;
   use W25Q64 storage directly.
 - **External watchdog TPS3431** is not installed; only the RP2350 internal
@@ -238,8 +240,8 @@ Expected outputs:
    [`examples/arduino_ground_station/ground_station/ground_station.ino`](examples/arduino_ground_station/ground_station/ground_station.ino)):
    - `STATUS` — mode, energy, sensor validity, GPS/POST summary
    - `HELP` — command list
-   - `POWER_TEST` — INA219 load/bus voltage/current/power
-   - `SOLAR_TEST` — INA219 solar panel reading
+   - `POWER_TEST` — INA219 load/bus voltage/current/power (`[CMD] POWER: V=… mV, I=… mA, P=… mW`)
+   - `SOLAR_TEST` — INA219 solar panel reading (`[CMD] SOLAR: V=… mV, I=… mA, P=… mW`)
    - `GPS` / `GPSSTATS` — last fix/statistics
    - `MODE=0..5` — request flight mode
    - `REBOOT` — restart
