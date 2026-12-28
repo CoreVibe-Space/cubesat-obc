@@ -271,7 +271,7 @@ HW-015/HW-016 pending firmware/bench; HW-017 policy approved, firmware actuator 
    `core/event_logger.c` removed, task-context `LOG_EVT_SAFE_ENTRY` emitted on
    SAFE entry; Class-A events persist to internal flash via `flash_backend`
    and replay on boot (SYS-F-304, host-tested; target validation pending).
-   Follow-up: `LOG` dump command.
+   `LOG [n]` text dump implemented 2026-12-28 (newest-first recent records).
 4. Decide/fix UART1 comms scope (text only vs enable CSP RX), SD/FatFs vs W25Q64 conflict.
 5. Run hardware verification HWs with evidence; update SRS/SDD/ICD/RTM/STR as-built.
 6. Clean repository reproducibility (capture pico-sdk `irq.h` patch/submodule state,

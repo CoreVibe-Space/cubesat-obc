@@ -82,7 +82,7 @@ pending bench validation):
   single implementation); Class-A events are persisted via `flash_backend`
   to the internal flash reserved region (top 16 KB) and replayed on boot
   (SYS-F-304; host-tested with backend mocks, target flash validation
-  pending). The `LOG` dump command is still pending.
+  pending). The `LOG [n]` text command dumps recent records over UART1.
 - **CSP/KISS receive is disabled on the Pico target**; UART1 text commands are
   the current baseline ground interface. Telemetry from Pico is a raw binary
   frame (`0xAA 0x55`), not CSP.
