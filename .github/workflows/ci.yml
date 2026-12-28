@@ -131,10 +131,13 @@ jobs:
   # =============================================================================
   # Coverity Scan — DISABLED (in maintenance mode, replaced by CodeQL above)
   # =============================================================================
-  # To re-enable:
-  #   1. Sign up at https://scan.coverity.com/projects/cubesat-obc
-  #   2. Add COVERITY_SCAN_EMAIL and COVERITY_SCAN_TOKEN secrets
-  #   3. Uncomment the job below
+  # Requires COVERITY_SCAN_EMAIL and COVERITY_SCAN_TOKEN secrets configured in
+  # the GitHub repository settings.
+  #
+  # The modeling file (coverity/modeling_file.c) is not referenced here: the
+  # hosted Scan service runs cov-analyze server-side, so a project admin must
+  # upload the modeling file in the Coverity Scan project settings. See
+  # coverity/README.md.
   # =============================================================================
   # coverity-scan:
   #   needs: build-test-analyze
