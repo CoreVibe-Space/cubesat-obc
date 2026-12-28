@@ -35,17 +35,17 @@ It is **not yet a flight-validated baseline**. The main gaps are:
 | Item | State |
 |---|---|
 | Active branch | `dev` (tracking `origin/dev`) |
-| HEAD | `8e4efd8` (2026-07-23) |
-| `main` | stale skeleton, 225 commits behind `dev` (last 2026-02-13) |
-| Tags / releases | none in Git |
-| Documented versions | `CMakeLists.txt` = 0.29.0; README previously v0.34.0; legacy progress log v0.35.0; SCI 0.29.0 (inconsistent) |
+| HEAD | `v0.36.0` release commit (2026-12-27) |
+| `main` | updated from `dev` at `v0.36.0` (2026-12-27) |
+| Tags / releases | `v0.36.0` (2026-12-27); first Git tag/release |
+| Documented versions | `CMakeLists.txt` = CHANGELOG = RELEASE_NOTES = 0.36.0 (2026-12-27); ECSS documents still cite 0.29.0 (historical) |
 | Submodules | `libcsp` (v2.1-72, local modifications), `FreeRTOS-Kernel` (V10.4.0-kernel-only-806), `pico-sdk` (2.2.0, local `hardware/irq.h` change + dirty nested submodules) |
 | Reproducibility | `scripts/apply_patches.sh` covers libcsp only; `pico-sdk/irq.h` change is not captured in `patches/` |
 | Licence | MIT (`LICENSE`) |
 
-**Notes:** `main` is not a usable publication baseline until updated from `dev`
-(or a clean release branch is created). No version/tag can currently be
-reconstructed from Git.
+**Notes:** `main` was fast-forwarded from `dev` and tagged `v0.36.0`
+(2026-12-27); this is the first Git tag/release. Earlier `v0.x` entries in the
+changelog/release notes remain historical and untagged.
 
 ---
 
@@ -210,8 +210,9 @@ cmake --build build_pico --target cubesat_obc_pico
   - `docs/ecss/design/FMEA-OBC-001.md` vs `docs/ecss/safety/FMEA-OBC-001.md`
   - `docs/README.md` previously marked FMEA-OBC-002/OPS/FRR as missing/not
     applicable although files exist.
-- `docs/release/RELEASE_NOTES.md` and `CHANGELOG.md` describe versions without
-  Git tags/releases.
+- `docs/release/RELEASE_NOTES.md` and `CHANGELOG.md` are aligned with tag
+  `v0.36.0` (2026-12-27); earlier `v0.x` entries remain historical and
+  untagged.
 - Full ECSS rewrite is pending; do not treat old ECSS docs as as-built truth
   until updated.
 
