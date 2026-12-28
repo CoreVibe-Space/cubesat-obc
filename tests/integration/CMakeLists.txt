@@ -28,7 +28,7 @@ if(NOT PICO_BUILD)
     target_include_directories(test_fault_safe PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../../include
     )
-    target_link_libraries(test_fault_safe m)
+    target_link_libraries(test_fault_safe m actuators_lib)
     add_test(NAME fault_safe_test COMMAND test_fault_safe)
 
     # PR-25 gate: T-SAFE-01 — watchdog reset detected by health monitor →
@@ -50,7 +50,7 @@ if(NOT PICO_BUILD)
     target_include_directories(test_safe_trigger PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../../include
     )
-    target_link_libraries(test_safe_trigger wcet_lib m)
+    target_link_libraries(test_safe_trigger wcet_lib m actuators_lib)
     add_test(NAME safe_trigger_test COMMAND test_safe_trigger)
     
     # WP-7.8: Payload Integration Test
@@ -68,7 +68,7 @@ if(NOT PICO_BUILD)
         ${CMAKE_CURRENT_SOURCE_DIR}/../../include
         ${CMAKE_CURRENT_SOURCE_DIR}/../../config
     )
-    target_link_libraries(test_payload_integration wcet_lib m)
+    target_link_libraries(test_payload_integration wcet_lib m actuators_lib)
     add_test(NAME payload_integration_test COMMAND test_payload_integration)
 
     # T-DEPLOY-01/02: Deploy sequence integration tests.
@@ -85,7 +85,7 @@ if(NOT PICO_BUILD)
     target_include_directories(test_deploy_seq PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../../include
     )
-    target_link_libraries(test_deploy_seq m lib_lib)
+    target_link_libraries(test_deploy_seq m lib_lib actuators_lib)
     add_test(NAME deploy_seq_test COMMAND test_deploy_seq)
 
 else()

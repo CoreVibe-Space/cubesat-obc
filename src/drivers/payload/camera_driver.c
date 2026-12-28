@@ -22,6 +22,7 @@
 #include "camera_driver.h"
 
 #include "pico_pins.h"
+#include "pico_pins_legacy.h" /* descoped camera pins (Option A reassigned) */
 #include "spi_payload.h"
 
 #if defined(PICO_BUILD)

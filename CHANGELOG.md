@@ -8,18 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Actuator output layer (Option A)**: `config/pico_pins.h` now holds the approved Option A pin map (RW PWM/DIR, MTQ PWM/DIR, `ACTUATOR_ENABLE`, SPI flash CS, I2C0, UART0/1, ADC battery/sun); descoped legacy pins moved to `config/pico_pins_legacy.h`.
+- **`actuator_output`** (`src/actuators/actuator_output.c`, `include/actuator_output.h`) + `pin_hal`: TB6612 (RW) / DRV8833 (MTQ) signed command mapping (`c>0` → DIR=0/duty=c; `c<0` → DIR=1/duty=`1-|c|`; clamped, non-finite → safe), `ACTUATOR_ENABLE`, mode gating (DETUMBLE → MTQ only; NOMINAL/DIAGNOSTIC → RW only) and ISR-safe `safety_outputs_apply()` (`ACTUATOR_ENABLE=0`, PWM=0, DIR=0).
+- **SAFE entry wiring**: `fmm_force_safe()` and `fmm_request_transition(FM_SAFE)` call `safety_outputs_apply()` immediately.
+- **Attitude task outputs**: `attitude_control_task` scales dipole by `MTQ_MAX_MOMENT_AM2` (0.2 A·m²) and torque by `RW_MAX_TORQUE_NM` (1 mN·m), zeroing RW when the IMU is invalid.
 - **Event logger initialised at startup**: `vStartupTask` calls `logger_init()` first, so `LOG_EVT_SYSTEM_BOOT`, `LOG_EVT_POST_COMPLETE`, `LOG_EVT_MODE_CHANGE` and `LOG_EVT_SAFE_ENTRY` are recorded.
 - **SAFE entry logging (`LOG_EVT_SAFE_ENTRY`, Class A)**: emitted from task context by `fmm_request_transition(FM_SAFE)`, `vHealthMonitorTask_ForceSafe()` (once per transition, used by the CRITICAL notification and safety-net paths) and the critical-POST path in `obc_main`.
-
 - **Class-A flash persistence (SYS-F-304)**: `services/log/logger.c` flushes every `LOG_CLASS_CRITICAL` record (40 B) via `flash_backend_flush()` — internal flash top 16 KB (`0x103FC000–0x103FFFFF`), 4 round-robin sectors, also when the RAM ring is full — and `logger_init()` replays valid sectors via `flash_backend_recover()` before `LOG_EVT_SYSTEM_BOOT` (Class-A only, capped at `LOG_RING_CAP-1`). Host stub provides no-op recovery; `flash_backend.c` has static overlap assertions against `internal_flash_layout.h`.
+- **Tests**: `test_pin_map`, `test_actuator_output`, `test_safety_wiring`; extended `test_fmm`, `test_health_monitor_task` and `test_attitude_control_task` (74/74 CTest passing).
 
 ### Removed
 - **Duplicate logger implementation** `src/core/event_logger.c` and `tests/unit/test_event_logger.c`; `src/services/log/logger.c` is the single canonical logger (320-entry ring, Class-A protection, task locks, real tick timestamps). Class-A events are persisted via `flash_backend` (SYS-F-304).
 
 ### Changed
+- Startup initialises `actuator_output_init()` (rail off, all outputs safe); the descoped legacy payload task is no longer started and `spi_payload_init()` only initialises the W25Q64 flash CS, avoiding the Option A pin conflicts.
 - `log_lib` links `core_lib` so `logger.c` resolves `flash_backend_flush/recover` in firmware; `flash_backend` comments corrected to the 4 MB internal flash layout.
 - `fmm_force_safe()` comment corrected (it remains ISR-safe and does not log); task-context callers log `LOG_EVT_SAFE_ENTRY`.
-- Host suite: 71 CTest tests (removed `event_logger_test`, extended `test_fmm` and `test_health_monitor_task`).
 
 ## [0.36.0] — 2026-12-27 — Baseline Audit, ECSS Cycle Completion & Hardware-Verified EPS
 

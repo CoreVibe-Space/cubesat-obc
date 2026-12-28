@@ -10,6 +10,7 @@ target_include_directories(fmm_lib
 target_link_libraries(fmm_lib PUBLIC
     post_lib
     core_lib
+    actuators_lib
     m
 )
 

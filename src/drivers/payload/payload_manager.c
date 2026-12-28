@@ -6,6 +6,7 @@
 #include "payload_manager.h"
 
 #include "pico_pins.h"
+#include "pico_pins_legacy.h" /* descoped payload rail pin (Option A reassigned) */
 
 /* Drivers */
 #include "camera_driver.h"

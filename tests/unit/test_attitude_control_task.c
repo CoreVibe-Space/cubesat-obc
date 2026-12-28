@@ -22,9 +22,11 @@
  *  15.  (T-ACT-15) FM_DETUMBLE + rates below threshold → no dump
  */
 
+#include "../../include/actuator_output.h"
 #include "../../include/attitude_control.h"
 #include "../../include/attitude_control_task.h"
 #include "../../include/attitude_dynamics.h"
+#include "../../include/config.h"
 #include "../../include/data_layer.h"
 #include "../../include/flight_mode.h"
 #include "../../include/lqr.h"
@@ -121,6 +123,7 @@ void lqr_set_gains(lqr_t *lqr, const float k[3][6])
 static int s_dump_calls = 0;
 static int s_mtq_set_calls = 0;
 static float s_mtq_moment[3] = {0};
+static float s_dump_dipole[3] = {0};
 
 void momentum_dump_init(momentum_dump_t *md, float k_dump)
 {
@@ -135,9 +138,9 @@ void momentum_dump_step(const momentum_dump_t *md, const float B[3], const float
   (void)B;
   (void)L_rw;
   s_dump_calls++;
-  dipole_cmd[0] = 0.0f;
-  dipole_cmd[1] = 0.0f;
-  dipole_cmd[2] = 0.0f;
+  dipole_cmd[0] = s_dump_dipole[0];
+  dipole_cmd[1] = s_dump_dipole[1];
+  dipole_cmd[2] = s_dump_dipole[2];
 }
 
 bool momentum_dump_needed(const float L_rw[3], float threshold)
@@ -158,6 +161,41 @@ void magnetorquer_set_moment(magnetorquer_t *mq, float mx, float my, float mz)
   s_mtq_moment[0] = mx;
   s_mtq_moment[1] = my;
   s_mtq_moment[2] = mz;
+}
+
+/* ------------------------------------------------------------------ */
+/* Actuator output layer instrumented stubs                            */
+/* ------------------------------------------------------------------ */
+
+static int s_mode_apply_calls = 0;
+static flight_mode_t s_mode_applied = FM_BOOT;
+static int s_out_rw_calls[3] = {0};
+static float s_out_rw_cmd[3] = {0};
+static int s_out_mtq_calls[3] = {0};
+static float s_out_mtq_cmd[3] = {0};
+
+void actuator_output_mode_apply(flight_mode_t mode)
+{
+  s_mode_apply_calls++;
+  s_mode_applied = mode;
+}
+
+void actuator_output_rw_set(uint8_t axis, float command)
+{
+  if (axis < 3)
+  {
+    s_out_rw_calls[axis]++;
+    s_out_rw_cmd[axis] = command;
+  }
+}
+
+void actuator_output_mtq_set(uint8_t axis, float command)
+{
+  if (axis < 3)
+  {
+    s_out_mtq_calls[axis]++;
+    s_out_mtq_cmd[axis] = command;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -185,6 +223,16 @@ static void reset_stubs(void)
   s_lqr_calls = 0;
   s_dump_calls = 0;
   s_mtq_set_calls = 0;
+  s_mode_apply_calls = 0;
+  s_mode_applied = FM_BOOT;
+  for (int i = 0; i < 3; i++)
+  {
+    s_out_rw_calls[i] = 0;
+    s_out_rw_cmd[i] = 0.0f;
+    s_out_mtq_calls[i] = 0;
+    s_out_mtq_cmd[i] = 0.0f;
+    s_dump_dipole[i] = 0.0f;
+  }
   memset(s_ctrl_target, 0, sizeof(s_ctrl_target));
   memset(s_ctrl_current, 0, sizeof(s_ctrl_current));
   memset(s_ctrl_rates, 0, sizeof(s_ctrl_rates));
@@ -228,6 +276,9 @@ static void test_skip_in_fm_boot(void)
   vAttitudeControlTask_Step();
   CHECK(s_ctrl_calls == 0, "ctrl_update must NOT be called in FM_BOOT");
   CHECK(s_dyn_calls == 0, "dyn_step must NOT be called in FM_BOOT");
+  CHECK(s_mode_apply_calls == 1 && s_mode_applied == FM_BOOT,
+        "mode gating must be applied for FM_BOOT");
+  CHECK(s_out_rw_calls[0] == 0 && s_out_mtq_calls[0] == 0, "no actuator commands in FM_BOOT");
   printf("test_skip_in_fm_boot: OK\n");
 }
 
@@ -243,6 +294,9 @@ static void test_skip_in_fm_safe(void)
   set_dla_state(FM_SAFE, true, att, rates);
   vAttitudeControlTask_Step();
   CHECK(s_ctrl_calls == 0, "ctrl_update must NOT be called in FM_SAFE");
+  CHECK(s_mode_apply_calls == 1 && s_mode_applied == FM_SAFE,
+        "mode gating must be applied for FM_SAFE");
+  CHECK(s_out_rw_calls[0] == 0 && s_out_mtq_calls[0] == 0, "no actuator commands in FM_SAFE");
   printf("test_skip_in_fm_safe: OK\n");
 }
 
@@ -261,6 +315,14 @@ static void test_skip_in_fm_detumble(void)
   CHECK(s_lqr_calls == 0, "lqr_compute must NOT be called in FM_DETUMBLE");
   CHECK(s_dump_calls == 1, "momentum_dump_step must be called once in FM_DETUMBLE");
   CHECK(s_mtq_set_calls == 1, "magnetorquer_set_moment must be called once in FM_DETUMBLE");
+  CHECK(s_mode_apply_calls == 1 && s_mode_applied == FM_DETUMBLE,
+        "DETUMBLE must apply MTQ mode gating");
+  CHECK(s_out_mtq_calls[0] == 1 && s_out_mtq_calls[1] == 1 && s_out_mtq_calls[2] == 1,
+        "MTQ output set for all axes in FM_DETUMBLE");
+  CHECK(FPEQ(s_out_mtq_cmd[0], 0.0f) && FPEQ(s_out_mtq_cmd[1], 0.0f) &&
+            FPEQ(s_out_mtq_cmd[2], 0.0f),
+        "MTQ command is zero with zero dipole");
+  CHECK(s_out_rw_calls[0] == 0, "RW output not commanded in FM_DETUMBLE");
   printf("test_skip_in_fm_detumble: OK\n");
 }
 
@@ -277,6 +339,11 @@ static void test_runs_in_fm_nominal(void)
   vAttitudeControlTask_Step();
   CHECK(s_ctrl_calls == 1, "ctrl_update must be called once in FM_NOMINAL");
   CHECK(s_dyn_calls == 1, "dyn_step must be called once in FM_NOMINAL");
+  CHECK(s_mode_apply_calls == 1 && s_mode_applied == FM_NOMINAL,
+        "NOMINAL must apply RW mode gating");
+  CHECK(s_out_rw_calls[0] == 1 && s_out_rw_calls[1] == 1 && s_out_rw_calls[2] == 1,
+        "RW output set for all axes in FM_NOMINAL");
+  CHECK(s_out_mtq_calls[0] == 0, "MTQ output not commanded in FM_NOMINAL");
   printf("test_runs_in_fm_nominal: OK\n");
 }
 
@@ -292,6 +359,9 @@ static void test_runs_in_fm_diagnostic(void)
   set_dla_state(FM_DIAGNOSTIC, true, att, rates);
   vAttitudeControlTask_Step();
   CHECK(s_ctrl_calls == 1, "ctrl_update must be called in FM_DIAGNOSTIC");
+  CHECK(s_mode_apply_calls == 1 && s_mode_applied == FM_DIAGNOSTIC,
+        "DIAGNOSTIC must apply RW mode gating");
+  CHECK(s_out_rw_calls[0] == 1, "RW output set in FM_DIAGNOSTIC");
   printf("test_runs_in_fm_diagnostic: OK\n");
 }
 
@@ -307,6 +377,12 @@ static void test_skip_when_imu_invalid(void)
   set_dla_state(FM_NOMINAL, false, att, rates);
   vAttitudeControlTask_Step();
   CHECK(s_ctrl_calls == 0, "ctrl_update must NOT be called when imu_valid is false");
+  CHECK(s_mode_apply_calls == 1 && s_mode_applied == FM_NOMINAL,
+        "mode gating still applied when IMU invalid");
+  CHECK(s_out_rw_calls[0] == 1 && s_out_rw_calls[1] == 1 && s_out_rw_calls[2] == 1,
+        "RW output zeroed for all axes when IMU invalid");
+  CHECK(FPEQ(s_out_rw_cmd[0], 0.0f) && FPEQ(s_out_rw_cmd[1], 0.0f) && FPEQ(s_out_rw_cmd[2], 0.0f),
+        "RW command must be zero when IMU invalid");
   printf("test_skip_when_imu_invalid: OK\n");
 }
 
@@ -461,6 +537,8 @@ static void test_detumble_with_mag_valid(void)
   CHECK(s_ctrl_calls == 0, "ctrl_update must NOT be called in FM_DETUMBLE");
   CHECK(s_dump_calls == 1, "momentum_dump_step must be called once");
   CHECK(s_mtq_set_calls == 1, "magnetorquer_set_moment must be called once");
+  CHECK(s_out_mtq_calls[0] == 1 && s_out_mtq_calls[1] == 1 && s_out_mtq_calls[2] == 1,
+        "MTQ outputs commanded in DETUMBLE with mag valid");
   printf("test_detumble_with_mag_valid: OK\n");
 }
 
@@ -505,7 +583,60 @@ static void test_detumble_below_threshold(void)
   CHECK(s_mtq_set_calls == 1, "magnetorquer_set_moment must still be called with zero dipole");
   CHECK(FPEQ(s_mtq_moment[0], 0.0f) && FPEQ(s_mtq_moment[1], 0.0f) && FPEQ(s_mtq_moment[2], 0.0f),
         "magnetorquer must receive zero dipole when below threshold");
+  CHECK(s_out_mtq_calls[0] == 1 && FPEQ(s_out_mtq_cmd[0], 0.0f),
+        "zero dipole must command zero MTQ output");
   printf("test_detumble_below_threshold: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 16 (T-ACT-16): NOMINAL torque -> RW output scaling             */
+/* ------------------------------------------------------------------ */
+
+static void test_nominal_rw_scaling(void)
+{
+  float att[3] = {0};
+  float rates[3] = {0};
+  reset_stubs();
+  s_ctrl_outputs[0] = 0.0005f;
+  s_ctrl_outputs[1] = -0.001f;
+  s_ctrl_outputs[2] = 0.0f;
+  set_dla_state(FM_NOMINAL, true, att, rates);
+
+  vAttitudeControlTask_Step();
+  CHECK(s_out_rw_calls[0] == 1 && s_out_rw_calls[1] == 1 && s_out_rw_calls[2] == 1,
+        "all RW axes commanded");
+  CHECK(FPEQ(s_out_rw_cmd[0], 0.0005f / RW_MAX_TORQUE_NM), "RW cmd 0 = torque / RW_MAX_TORQUE_NM");
+  CHECK(FPEQ(s_out_rw_cmd[1], -0.001f / RW_MAX_TORQUE_NM),
+        "RW cmd 1 = signed torque / RW_MAX_TORQUE_NM");
+  CHECK(FPEQ(s_out_rw_cmd[2], 0.0f), "zero torque -> zero RW cmd");
+  printf("test_nominal_rw_scaling: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 17 (T-ACT-17): DETUMBLE dipole -> MTQ output scaling           */
+/* ------------------------------------------------------------------ */
+
+static void test_detumble_mtq_scaling(void)
+{
+  float att[3] = {0};
+  float rates[3] = {10.0f, 0.0f, 0.0f}; /* above dump threshold */
+  reset_stubs();
+  s_dump_dipole[0] = 0.1f;
+  s_dump_dipole[1] = -0.05f;
+  s_dump_dipole[2] = 0.2f;
+  data_layer_init();
+  data_layer_set_flight_mode(FM_DETUMBLE);
+  data_layer_write_imu(att, rates);
+  float mag[3] = {12.5f, -3.2f, 45.8f};
+  data_layer_write_mag(mag);
+
+  vAttitudeControlTask_Step();
+  CHECK(s_out_mtq_calls[0] == 1 && s_out_mtq_calls[1] == 1 && s_out_mtq_calls[2] == 1,
+        "all MTQ axes commanded");
+  CHECK(FPEQ(s_out_mtq_cmd[0], 0.1f / MTQ_MAX_MOMENT_AM2), "MTQ cmd = dipole / MTQ_MAX_MOMENT_AM2");
+  CHECK(FPEQ(s_out_mtq_cmd[1], -0.05f / MTQ_MAX_MOMENT_AM2), "MTQ cmd keeps sign");
+  CHECK(FPEQ(s_out_mtq_cmd[2], 0.2f / MTQ_MAX_MOMENT_AM2), "MTQ cmd Z scaled");
+  printf("test_detumble_mtq_scaling: OK\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -529,6 +660,8 @@ int main(void)
   test_detumble_with_mag_valid();
   test_detumble_with_mag_invalid();
   test_detumble_below_threshold();
+  test_nominal_rw_scaling();
+  test_detumble_mtq_scaling();
 
   if (g_failures == 0)
   {

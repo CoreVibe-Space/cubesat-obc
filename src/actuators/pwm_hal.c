@@ -12,15 +12,15 @@ static uint16_t rw_duty[3] = {0, 0, 0};
 static uint16_t mtq_duty[3] = {0, 0, 0};
 
 static const uint rw_pins[3] = {
-    RW_MOTOR1_PIN,
-    RW_MOTOR2_PIN,
-    RW_MOTOR3_PIN,
+    RW1_PWM_PIN,
+    RW2_PWM_PIN,
+    RW3_PWM_PIN,
 };
 
 static const uint mtq_pins[3] = {
-    MAG_X_PIN,
-    MAG_Y_PIN,
-    MAG_Z_PIN,
+    MTQ_X_PWM_PIN,
+    MTQ_Y_PWM_PIN,
+    MTQ_Z_PWM_PIN,
 };
 
 int pwm_hal_rw_init(void)

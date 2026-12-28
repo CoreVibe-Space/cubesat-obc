@@ -11,6 +11,7 @@
 #include <stdio.h>
 
 // Project headers
+#include "actuator_output.h"
 #include "attitude_control_task.h"
 #include "bh1750.h"
 #include "boot_meta.h"
@@ -144,6 +145,13 @@ static void vStartupTask(void *pvParameters)
   printf("  eps_monitor_init...\r\n");
   fflush(stdout);
   eps_monitor_init();
+
+  /* Actuator outputs: Option A pin map, rail/drivers start disabled and
+   * all PWM/DIR lines safe until a flight mode enables them. */
+  printf("  actuator_output_init...\r\n");
+  fflush(stdout);
+  int act_res = actuator_output_init();
+  printf("  Actuators: %s\r\n", act_res == 0 ? "OK" : "ERROR");
 
 #ifdef PICO_BUILD
   printf("  i2c_bus_init...\r\n");
@@ -298,9 +306,10 @@ static void vStartupTask(void *pvParameters)
   CHK(xTaskCreate(vDeployMonitorTask, "DeployMon", 2048, NULL, tskIDLE_PRIORITY + 2, NULL),
       "DeployMon");
 
-  printf("  payload_task_init...\r\n");
-  fflush(stdout);
-  payload_task_init();
+  /* Payload/camera/RM3100/radiation are descoped for the current baseline
+   * (BASELINE_STATUS §4.1). The legacy payload task is intentionally NOT
+   * started: its descoped pin assignments conflict with the Option A
+   * actuator pin map (GPIO6/14/21/2/3). */
 
 #ifdef PICO_BUILD
   /* Link Health Monitor handle to Fault Manager for ISR-safe FDIR signaling */

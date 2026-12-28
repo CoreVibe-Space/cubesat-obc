@@ -12,6 +12,7 @@
 #include "rm3100.h"
 
 #include "pico_pins.h"
+#include "pico_pins_legacy.h" /* descoped RM3100 pins (Option A reassigned) */
 #include "spi_payload.h"
 
 #include <string.h>

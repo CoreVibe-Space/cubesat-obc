@@ -9,9 +9,9 @@
  *   Host / unit-test  : stub implementations (no-ops)
  *   RP2040/RP2350 Pico : src/actuators/pwm_hal.c (hardware_pwm)
  *
- * Pin mapping (from pico_pins.h):
- *   Reaction Wheels: GPIO10 (PWM5A), GPIO11 (PWM5B), GPIO12 (PWM6A)
- *   Magnetorquers:  GPIO22 (MAG_X), GPIO15 (MAG_Y), GPIO16 (MAG_Z)
+ * Pin mapping (from pico_pins.h, Option A):
+ *   Reaction Wheels: GPIO10 (RW1_PWM), GPIO11 (RW2_PWM), GPIO12 (RW3_PWM)
+ *   Magnetorquers:  GPIO22 (MTQ_X_PWM), GPIO15 (MTQ_Y_PWM), GPIO17 (MTQ_Z_PWM)
  */
 
 #ifndef PWM_HAL_H

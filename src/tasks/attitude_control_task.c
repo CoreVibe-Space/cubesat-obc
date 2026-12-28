@@ -25,6 +25,7 @@
 #include "attitude_control_task.h"
 
 #include "FreeRTOS.h"
+#include "actuator_output.h"
 #include "attitude_control.h"
 #include "attitude_dynamics.h"
 #include "config.h"
@@ -55,6 +56,11 @@ void vAttitudeControlTask_Step(void)
   dl_snapshot_t snap;
   data_layer_read(&snap);
 
+  /* Mode gating (BASELINE_STATUS §4.3): enables the rail + required actuator
+   * group for DETUMBLE (MTQ) / NOMINAL+DIAGNOSTIC (RW), and applies the safe
+   * output state for BOOT/SAFE/PAYLOAD. */
+  actuator_output_mode_apply(snap.mode);
+
   /* FM_DETUMBLE: bleed reaction-wheel momentum via magnetorquer B×L law.
    * PR-18: Read B field from DLA snapshot with mag_valid guard.
    * If mag_valid == false, momentum_dump_step() safely outputs zero dipole. */
@@ -79,6 +85,12 @@ void vAttitudeControlTask_Step(void)
       momentum_dump_step(&g_mdump, B, snap.state.rates, dipole);
     }
     magnetorquer_set_moment(&g_mtq, dipole[0], dipole[1], dipole[2]);
+
+    /* Apply dipole [A·m²] to the magnetorquer outputs (normalised). */
+    for (uint8_t i = 0; i < 3; i++)
+    {
+      actuator_output_mtq_set(i, dipole[i] / MTQ_MAX_MOMENT_AM2);
+    }
     return;
   }
 
@@ -88,9 +100,14 @@ void vAttitudeControlTask_Step(void)
     return;
   }
 
-  /* Skip if IMU data is not yet valid */
+  /* Skip if IMU data is not yet valid — zero the RW command so no stale
+   * torque remains applied (outputs were enabled by mode gating above). */
   if (!snap.state.imu_valid)
   {
+    for (uint8_t i = 0; i < 3; i++)
+    {
+      actuator_output_rw_set(i, 0.0f);
+    }
     return;
   }
 
@@ -115,6 +132,12 @@ void vAttitudeControlTask_Step(void)
     torque[0] = outputs[0];
     torque[1] = outputs[1];
     torque[2] = outputs[2];
+  }
+
+  /* Apply reaction-wheel torque [N·m] to the TB6612 outputs (normalised). */
+  for (uint8_t i = 0; i < 3; i++)
+  {
+    actuator_output_rw_set(i, torque[i] / RW_MAX_TORQUE_NM);
   }
 
   attitude_dynamics_step(&g_dyn, torque, dt);

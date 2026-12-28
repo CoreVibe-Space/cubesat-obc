@@ -27,6 +27,7 @@
  */
 
 #include "FreeRTOS.h"
+#include "actuator_output.h"
 #include "data_layer.h"
 #include "fault_manager.h"
 #include "flight_mode.h"
@@ -113,7 +114,21 @@ fmm_result_t fmm_request_transition(flight_mode_t target)
     }
   }
 
+  /* Entering FM_SAFE must neutralise the actuators immediately
+   * (BASELINE_STATUS §4.3 electrical SAFE policy). */
+  if (target == FM_SAFE)
+  {
+    safety_outputs_apply();
+  }
+
   data_layer_set_flight_mode(target);
+
+  /* Authorised exit from SAFE (or any non-SAFE transition) releases the
+   * actuator SAFE latch so the next control step may enable outputs. */
+  if (target != FM_SAFE)
+  {
+    actuator_output_clear_safe_latch();
+  }
 
   /* Entering FM_SAFE emits the Class-A SAFE_ENTRY event (task context only:
    * fmm_request_transition() is never called from an ISR). */
@@ -150,7 +165,10 @@ void fmm_force_safe(void)
    *       . vHealthMonitorTask_ForceSafe() logs it when it was not already SAFE
    *       . obc_main.c logs it on a critical POST failure
    * mode_entry_tick IS updated via data_layer_set_mode_entry_tick_from_isr() using
-   * the ISR-safe xTaskGetTickCountFromISR() (OI-6, OI-SW-2). */
+   * the ISR-safe xTaskGetTickCountFromISR() (OI-6, OI-SW-2).
+   * safety_outputs_apply() is ISR-safe (register writes only) and drives
+   * ACTUATOR_ENABLE=0, PWM=0 and all DIR=0 immediately (BASELINE_STATUS §4.3). */
+  safety_outputs_apply();
   data_layer_set_flight_mode_from_isr(FM_SAFE);
   data_layer_set_mode_entry_tick_from_isr(xTaskGetTickCountFromISR());
 }

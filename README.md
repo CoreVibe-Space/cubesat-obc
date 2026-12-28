@@ -33,40 +33,50 @@ host-testable test suite.
   (32-entry table, WARNING/ERROR/CRITICAL), EPS monitor with hysteresis,
   POST and event logger API.
 - **Tasks:** SensorRead, AttitudeCtrl, Telemetry, Command, HealthMon, GPS,
-  DeployMon, PayloadTask plus Pico-only Startup/CSPRouter/LED/Heartbeat.
+  DeployMon plus Pico-only Startup/CSPRouter/LED/Heartbeat. PayloadTask is
+  compiled for host tests but not started in the active baseline (descoped).
 - **Sensors/drivers:** MPU-6050/6500, HMC5883L/QMC5883L, SHT31, BH1750,
   DS3231, INA219 (two instances), GPS NEO-6M/7M, W25Q64, RM3100 and OV2640
   driver code (see current scope decisions below for what is in the baseline).
 - **Bootloader/OTA:** dual-slot boot with CRC32 validation, golden restore from
   W25Q64, `fsw_confirmed`, reset-cause detection and boot-log ring buffer;
   CSP firmware upload state machine (host-tested, not hardware-validated).
-- **Host tests:** 71 CTest tests (66 unit + 5 integration) using host stubs for
+- **Host tests:** 74 CTest tests (69 unit + 5 integration) using host stubs for
   hardware.
 
 ## Current scope decisions (2026-12-21/22)
 
-The following are approved scope/design decisions, **not yet fully implemented**:
+The following are approved scope/design decisions, **partially implemented**
+(pin map, actuator output layer and SAFE electrical outputs are implemented,
+pending bench validation):
 
 - Stop using the camera, radiation detector, RM3100, payload 5 V rail and
-  external TPS3431 watchdog in the current baseline; free their GPIOs.
+  external TPS3431 watchdog in the current baseline; free their GPIOs. The
+  legacy payload task is no longer started in firmware.
 - Keep reaction wheels and magnetorquers: 3× TB6612FNG (RW) and 3× DRV8833
-  (MTQ), without an I/O expander, using the approved pin map in
-  [BASELINE_STATUS.md](docs/project/BASELINE_STATUS.md) §4.2.
+  (MTQ), without an I/O expander, using the approved Option A pin map in
+  [BASELINE_STATUS.md](docs/project/BASELINE_STATUS.md) §4.2 (implemented in
+  `config/pico_pins.h`; descoped legacy pins kept in
+  `config/pico_pins_legacy.h`).
 - TB6612 wiring: `AIN1=PWM`, `AIN2=DIR` (plus `PWMA`/`STBY` tied to
   `ACTUATOR_ENABLE`); reverse uses inverted duty (`1-d`), no extra inverter.
-- SAFE MODE electrical policy approved (see
-  [BASELINE_STATUS.md](docs/project/BASELINE_STATUS.md) §4.3): actuators
-  disabled; telemetry, commands, GPS, housekeeping sensors and internal
-  watchdog remain active; exit only by `MODE=DETUMBLE`/`DEPLOY` with no active
-  CRITICAL fault; WDT/POST critical latches require clean `REBOOT`; minimum 5 s
-  dwell; no automatic exit.
+  Implemented in `src/actuators/actuator_output.c` (`actuator_output_*`).
+- SAFE MODE electrical outputs (see
+  [BASELINE_STATUS.md](docs/project/BASELINE_STATUS.md) §4.3): SAFE entry
+  calls `safety_outputs_apply()` (`ACTUATOR_ENABLE=0`, PWM=0, DIR=0);
+  DETUMBLE enables MTQ only, NOMINAL/DIAGNOSTIC enable RW only. Telemetry,
+  commands, GPS, housekeeping sensors and internal watchdog remain active.
+  Still pending: the 5 s minimum dwell before SAFE exit (exit only by
+  `MODE=DETUMBLE`/`DEPLOY` with no active CRITICAL fault; WDT/POST critical
+  latches require clean `REBOOT`; no automatic exit).
 - Radio baseline: UART1 text (CSP/KISS receive out of scope for now).
 
 ## Known limitations / pending work
 
-- **ADCS actuators are not wired to hardware**: `attitude_control_task`
-  computes torques, but `magnetorquer_set_moment()` only stores a struct and
-  the PWM HAL is not called from tasks.
+- **ADCS actuators wired in firmware, bench validation pending**: the actuator
+  output layer drives TB6612/DRV8833 PWM/DIR and `ACTUATOR_ENABLE` from
+  `attitude_control_task` (torque → RW in NOMINAL/DIAGNOSTIC, dipole → MTQ in
+  DETUMBLE); hardware-in-the-loop validation (HW-017) has not been run yet.
 - **Event logger** is initialised at startup (`src/services/log/logger.c`,
   single implementation); Class-A events are persisted via `flash_backend`
   to the internal flash reserved region (top 16 KB) and replayed on boot
@@ -146,7 +156,7 @@ cmake --build build_host --parallel
 ctest --test-dir build_host --output-on-failure
 ```
 
-Expected result: **71/71 tests passed**. The host build produces libraries and
+Expected result: **74/74 tests passed**. The host build produces libraries and
 test executables only; there is no host firmware binary (the `obc_main.c`
 executable is built only for `PICO_ENABLED=ON`).
 
