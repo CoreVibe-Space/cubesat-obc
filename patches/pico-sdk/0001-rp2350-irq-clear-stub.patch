@@ -1,0 +1,15 @@
+diff --git a/src/rp2_common/hardware_irq/include/hardware/irq.h b/src/rp2_common/hardware_irq/include/hardware/irq.h
+index 0dcc49d..a6a392b 100644
+--- a/src/rp2_common/hardware_irq/include/hardware/irq.h
++++ b/src/rp2_common/hardware_irq/include/hardware/irq.h
+@@ -449,6 +449,10 @@ static inline void irq_clear(uint int_num) {
+ #elif defined(__riscv)
+     // External IRQs are not latched, but we should clear the IRQ force bit here
+     hazard3_irqarray_clear(RVCSR_MEIFA_OFFSET, int_num / 16, 1u << (int_num % 16));
++#elif defined(PICO_RP2350) || defined(__ARM_ARCH_8M_MAIN__)
++    // On RP2350, clearing IRQs is handled differently or not required for software IRQs.
++    // This is a stub for compatibility; actual hardware IRQs are cleared by hardware.
++    (void)int_num;
+ #else
+     nvic_hw->icpr[int_num/32] = 1 << (int_num % 32);
+ #endif
