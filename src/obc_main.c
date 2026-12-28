@@ -29,6 +29,8 @@
 #include "gps_driver.h"
 #include "health_monitor_task.h"
 #include "ina219.h"
+#include "log_event_ids.h"
+#include "logger.h"
 #include "payload_task.h"
 #include "post.h"
 #include "sensor_read_task.h"
@@ -101,6 +103,14 @@ static void vStartupTask(void *pvParameters)
   (void)pvParameters;
 
   printf("\r\n[STARTUP] Subsystem init begin\r\n");
+  fflush(stdout);
+
+  /* Event logger (single canonical implementation: src/services/log/logger.c).
+   * Initialised first so SYSTEM_BOOT, POST and every later event are recorded. */
+  printf("  logger_init...\r\n");
+  fflush(stdout);
+  int log_rc = logger_init();
+  printf("  Logger: %s\r\n", log_rc == 0 ? "OK" : "ERROR");
   fflush(stdout);
 
 #ifdef PICO_BUILD
@@ -218,6 +228,7 @@ static void vStartupTask(void *pvParameters)
       printf("[STARTUP] POST CRITICAL FAIL — forcing SAFE mode\r\n");
       fflush(stdout);
       fmm_force_safe();
+      log_event(LOG_EVT_SAFE_ENTRY, LOG_CLASS_CRITICAL, NULL, 0);
     }
     else
     {

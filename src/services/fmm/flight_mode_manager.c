@@ -115,8 +115,16 @@ fmm_result_t fmm_request_transition(flight_mode_t target)
 
   data_layer_set_flight_mode(target);
 
+  /* Entering FM_SAFE emits the Class-A SAFE_ENTRY event (task context only:
+   * fmm_request_transition() is never called from an ISR). */
+  if (target == FM_SAFE)
+  {
+    log_event(LOG_EVT_SAFE_ENTRY, LOG_CLASS_CRITICAL, NULL, 0);
+  }
+
   /* LOG_EVT_MODE_CHANGE (FMM-DES-001 §8.6): emit event with old/new mode in payload.
-   * Not called from ISR context — log_event() uses mutex internally and is task-context only. */
+   * Not called from ISR context — log_event() uses critical sections internally
+   * and is task-context only. */
   {
     const uint8_t mode_payload[2] = {(uint8_t)current, (uint8_t)target};
     log_event(LOG_EVT_MODE_CHANGE, LOG_CLASS_OPERATIONAL, mode_payload, 2);
@@ -134,11 +142,13 @@ void fmm_force_safe(void)
    * ISR-safe: uses data_layer_set_flight_mode_from_isr() with critical section
    * instead of xSemaphoreTake(). Safe to call from ISR context (CDR-SAF-01, OI-SW-2).
    *
-   * NOTE: LOG_EVT_MODE_CHANGE is NOT emitted here because:
-   *   - log_event() uses a mutex and is NOT ISR-safe
+   * NOTE: LOG_EVT_MODE_CHANGE / LOG_EVT_SAFE_ENTRY are NOT emitted here because:
+   *   - log_event() is NOT ISR-safe
    *   - The watchdog scratch register is the authoritative forensic record for safe-mode entry
-   *   - LOG_EVT_SAFE_ENTRY (0x0001) is already emitted by fault_manager.c when fmm_force_safe() is
-   *     called from the fault chain in task context
+   *   - Task-context callers emit LOG_EVT_SAFE_ENTRY themselves:
+   *       . fmm_request_transition(FM_SAFE) logs it directly
+   *       . vHealthMonitorTask_ForceSafe() logs it when it was not already SAFE
+   *       . obc_main.c logs it on a critical POST failure
    * mode_entry_tick IS updated via data_layer_set_mode_entry_tick_from_isr() using
    * the ISR-safe xTaskGetTickCountFromISR() (OI-6, OI-SW-2). */
   data_layer_set_flight_mode_from_isr(FM_SAFE);

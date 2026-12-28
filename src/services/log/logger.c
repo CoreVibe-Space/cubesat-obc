@@ -15,15 +15,18 @@
  * log_read_recent() returns records newest-first, skipping nullified
  * entries.
  *
- * Pico / flash note: on a real flight build the weak symbol
- * log_hal_write() / log_hal_read() would be overridden by a driver
- * that pages records to NOR flash.  The RAM ring is the default.
+ * Persistence: every Class-A (LOG_CLASS_CRITICAL) event is also written
+ * to the internal-flash log region through flash_backend_flush() (one
+ * 40-byte record per flush; four round-robin sectors keep the last four
+ * Class-A events).  On boot, logger_init() replays the valid sectors via
+ * flash_backend_recover() before recording LOG_EVT_SYSTEM_BOOT.
  *
- * Spec ref: SPEC-2-PLG v1.16, SPEC-2 v2.0 §4.10
+ * Spec ref: SPEC-2-PLG v1.16, SPEC-2 v2.0 §4.10, SYS-F-304
  */
 
 #include "logger.h"
 
+#include "flash_backend.h"
 #include "log_event_ids.h"
 
 #include <stdbool.h>
@@ -64,7 +67,7 @@ static uint32_t get_tick_ms(void)
 /* ------------------------------------------------------------------ */
 
 /** Total ring capacity (all classes share the same buffer). */
-#define LOG_RING_CAP 320u
+#define LOG_RING_CAP LOG_RING_CAPACITY
 
 /**
  * @brief Internal ring-buffer slot.
@@ -139,6 +142,37 @@ static log_event_t make_event(uint16_t event_id, log_class_t log_class, const vo
 /* Public API                                                          */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Replay one recovered payload (header already validated by flash_backend).
+ * Only Class-A records with a non-zero event_id are accepted.  Recovery
+ * never re-persists records, and reserves one ring slot for SYSTEM_BOOT.
+ */
+static void recover_record_cb(const uint8_t *payload, uint32_t len)
+{
+  if ((payload == NULL) || (len == 0u) || ((len % (uint32_t)sizeof(log_event_t)) != 0u))
+  {
+    return;
+  }
+  uint32_t count = len / (uint32_t)sizeof(log_event_t);
+
+  log_lock();
+  for (uint32_t i = 0u; i < count; i++)
+  {
+    log_event_t ev;
+    (void)memcpy(&ev, &payload[(size_t)i * sizeof(log_event_t)], sizeof(ev));
+    if ((ev.event_id == 0u) || (ev.severity != (uint8_t)LOG_CLASS_CRITICAL))
+    {
+      continue;
+    }
+    if (g_count >= (LOG_RING_CAP - 1u))
+    {
+      break; /* keep one slot for LOG_EVT_SYSTEM_BOOT */
+    }
+    ring_push(&ev);
+  }
+  log_unlock();
+}
+
 int logger_init(void)
 {
   log_lock();
@@ -147,6 +181,9 @@ int logger_init(void)
   g_count = 0u;
   g_initialised = true;
   log_unlock();
+
+  /* Recover persisted Class-A events before announcing this boot. */
+  flash_backend_recover(recover_record_cb);
 
   /* Announce boot — this is a Class-C (INFO) event per spec */
   log_event(LOG_EVT_SYSTEM_BOOT, LOG_CLASS_INFO, NULL, 0u);
@@ -161,6 +198,7 @@ void log_event(uint16_t event_id, log_class_t log_class, const void *data, uint8
   }
 
   log_event_t ev = make_event(event_id, log_class, data, data_len);
+  bool persist = (log_class == LOG_CLASS_CRITICAL);
 
   log_lock();
 
@@ -183,12 +221,25 @@ void log_event(uint16_t event_id, log_class_t log_class, const void *data, uint8
         g_ring[write_pos].valid = true;
         g_head = (g_head + 1u) % LOG_RING_CAP;
       }
+      /* A Class-A event is persisted even when the RAM ring cannot take it.
+       * Flush under the lock so ring order and flash write order agree. */
+      if (persist)
+      {
+        flash_backend_flush((const uint8_t *)&ev, sizeof(ev));
+      }
       log_unlock();
       return;
     }
   }
 
   ring_push(&ev);
+
+  /* Persist Class-A events after the RAM update (SYS-F-304), still under
+   * the lock so concurrent task logs serialize consistently. */
+  if (persist)
+  {
+    flash_backend_flush((const uint8_t *)&ev, sizeof(ev));
+  }
   log_unlock();
 }
 

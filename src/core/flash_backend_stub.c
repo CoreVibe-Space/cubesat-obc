@@ -43,6 +43,15 @@ void flash_backend_flush(const uint8_t *buf, size_t len)
   }
 }
 
+/**
+ * Host stub: there is no persistent log region, so recovery yields nothing.
+ * Tests override flash_backend_recover() with a strong symbol.
+ */
+void flash_backend_recover(void (*cb)(const uint8_t *payload, uint32_t len))
+{
+  (void)cb;
+}
+
 #else /* PICO_BUILD */
 
 /* For PICO_BUILD targets, the real implementation is provided by

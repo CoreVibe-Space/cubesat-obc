@@ -8,19 +8,23 @@
  *
  * Flash layout
  * ────────────
- * The OBC firmware image occupies the lower portion of the 2 MB flash.
- * The persistent log region is placed at the **top** of flash to avoid
- * any overlap with the firmware image regardless of build size:
+ * The internal RP2350 XIP flash is 4 MB (Pico 2W).  The persistent log
+ * region is the top 16 KB (0x103FC000–0x103FFFFF) inside the reserved
+ * region defined by internal_flash_layout.h; it does not overlap the
+ * bootloader, slots, golden image, FMM metadata or boot log.
  *
- *   0x000000  ┌─────────────────────────────┐
- *             │  Firmware (.text + .rodata) │  up to ~500 KB
- *             │  Runtime data (.data/.bss)  │  in SRAM at runtime
- *   0x1FC000  ├─────────────────────────────┤  ← FLASH_LOG_OFFSET
- *             │  Log sector 0  (4 KB)       │  active write region
- *             │  Log sector 1  (4 KB)       │  (rolling)
- *             │  Log sector 2  (4 KB)
- *             │  Log sector 3  (4 KB)
- *   0x200000  └─────────────────────────────┘  ← end of 2 MB device
+ *   0x10000000 ┌─────────────────────────────┐
+ *              │ Bootloader / Slot A / Slot B│  ...
+ *   0x10310000 ├─────────────────────────────┤
+ *              │ FMM metadata / boot log     │  8 KB
+ *   0x10312000 ├─────────────────────────────┤  ← INTERNAL_FLASH_RESERVED
+ *              │ Reserved (952 KB)           │
+ *   0x103FC000 ├─────────────────────────────┤  ← FLASH_LOG_OFFSET (0x3FC000)
+ *              │ Log sector 0  (4 KB)        │  active write region
+ *              │ Log sector 1  (4 KB)        │  (rolling)
+ *              │ Log sector 2  (4 KB)        │
+ *              │ Log sector 3  (4 KB)        │
+ *   0x10400000 └─────────────────────────────┘  ← end of 4 MB internal flash
  *
  * Each call to flash_backend_flush() writes to the next available log
  * sector (round-robin).  Before writing, the target sector is erased.
@@ -33,9 +37,9 @@
  *   [12..15] len   payload length in bytes (uint32_t, little-endian)
  *
  * Recovery on boot:
- *   On power-up, the health_monitor_task (or a dedicated boot hook) may
- *   call flash_backend_read_sector() to scan sectors for valid headers
- *   and replay Class-A records into the live ring buffer.
+ *   logger_init() calls flash_backend_recover() before recording the boot
+ *   event; each valid sector payload is replayed into the live ring buffer
+ *   (Class-A records only, without re-persisting).
  *
  * Safety notes:
  *   - Must be called from task context only; NOT ISR-safe.
@@ -54,6 +58,7 @@
   #include "crc32.h"
   #include "hardware/flash.h"
   #include "hardware/sync.h"
+  #include "internal_flash_layout.h"
   #include "logger.h"
 
   #include <string.h>
@@ -84,6 +89,14 @@
    * Placed near the top of flash. FLASH_TOTAL_BYTES covers the whole XIP region.
    */
   #define FLASH_LOG_OFFSET (FLASH_TOTAL_BYTES - FLASH_LOG_SIZE)
+
+/* The log region must live inside the reserved internal-flash region. */
+_Static_assert(FLASH_LOG_SIZE <= INTERNAL_FLASH_RESERVED_SZ,
+               "flash_backend: log region exceeds reserved flash area");
+_Static_assert(FLASH_LOG_OFFSET >= (INTERNAL_FLASH_RESERVED - INTERNAL_FLASH_BASE),
+               "flash_backend: log region overlaps allocated flash regions");
+_Static_assert((FLASH_LOG_OFFSET + FLASH_LOG_SIZE) <= INTERNAL_FLASH_SIZE,
+               "flash_backend: log region exceeds internal flash size");
 
   /** Magic number written at the start of every valid log sector. */
   #define LOG_SECTOR_MAGIC UINT64_C(0x4F42434C4F475631) /* "OBCLOGV1" */
@@ -170,10 +183,11 @@ void flash_backend_flush(const uint8_t *buf, size_t len)
 
   write_log_sector(s_next_sector, buf, write_len);
 
-  restore_interrupts(irq_state);
-
-  /* Advance sector index (round-robin). */
+  /* Advance sector index (round-robin) while interrupts are still disabled
+   * so a preemption cannot make two flushes reuse the same sector. */
   s_next_sector = (s_next_sector + 1u) % FLASH_LOG_SECTORS;
+
+  restore_interrupts(irq_state);
 }
 
 /**

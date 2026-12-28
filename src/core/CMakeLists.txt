@@ -2,7 +2,6 @@ add_library(core_lib
     system_state.c
     data_layer.c
     comm_init.c
-    event_logger.c
     flash_backend_stub.c
     flash_backend.c
     mpu_init.c

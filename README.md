@@ -40,7 +40,7 @@ host-testable test suite.
 - **Bootloader/OTA:** dual-slot boot with CRC32 validation, golden restore from
   W25Q64, `fsw_confirmed`, reset-cause detection and boot-log ring buffer;
   CSP firmware upload state machine (host-tested, not hardware-validated).
-- **Host tests:** 72 CTest tests (67 unit + 5 integration) using host stubs for
+- **Host tests:** 71 CTest tests (66 unit + 5 integration) using host stubs for
   hardware.
 
 ## Current scope decisions (2026-12-21/22)
@@ -67,8 +67,11 @@ The following are approved scope/design decisions, **not yet fully implemented**
 - **ADCS actuators are not wired to hardware**: `attitude_control_task`
   computes torques, but `magnetorquer_set_moment()` only stores a struct and
   the PWM HAL is not called from tasks.
-- **Event logger is not initialised** in firmware and two logger
-  implementations exist (`src/core/event_logger.c`, `src/services/log/logger.c`).
+- **Event logger** is initialised at startup (`src/services/log/logger.c`,
+  single implementation); Class-A events are persisted via `flash_backend`
+  to the internal flash reserved region (top 16 KB) and replayed on boot
+  (SYS-F-304; host-tested with backend mocks, target flash validation
+  pending). The `LOG` dump command is still pending.
 - **CSP/KISS receive is disabled on the Pico target**; UART1 text commands are
   the current baseline ground interface. Telemetry from Pico is a raw binary
   frame (`0xAA 0x55`), not CSP.
@@ -143,7 +146,7 @@ cmake --build build_host --parallel
 ctest --test-dir build_host --output-on-failure
 ```
 
-Expected result: **72/72 tests passed**. The host build produces libraries and
+Expected result: **71/71 tests passed**. The host build produces libraries and
 test executables only; there is no host firmware binary (the `obc_main.c`
 executable is built only for `PICO_ENABLED=ON`).
 

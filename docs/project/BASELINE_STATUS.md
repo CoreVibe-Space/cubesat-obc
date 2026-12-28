@@ -1,6 +1,6 @@
 # Baseline Status — CubeSat OBC
 
-**Last updated:** 2026-12-27  
+**Last updated:** 2026-12-28  
 **Repository baseline:** branch `dev` plus EPS/GS fixes backported from public `main` (through `9833f60`). Historical audit baseline: `dev` `8e4efd8d4892bcd78c5b27f628d072f51b89d0f7` (2026-07-23).  
 **Basis:** technical audit and hardware verification sessions (2026-12-19 to
 2026-12-22) plus bench verification 2026-12-27 (parent repository
@@ -17,12 +17,16 @@
 The repository contains a substantial FreeRTOS-based OBC prototype with a
 host-testable architecture (Data Layer Abstractions, Flight Mode Manager,
 Fault Manager, EPS monitor, 7-state quaternion EKF, LQR/PID, drivers,
-bootloader/OTA and 72 CTest tests).
+bootloader/OTA and 71 CTest tests).
 
 It is **not yet a flight-validated baseline**. The main gaps are:
 
 - ADCS actuator outputs are not wired to hardware.
-- The event logger is implemented twice but never initialised in firmware.
+- The event logger (`src/services/log/logger.c`) is initialised at startup;
+  the duplicate `src/core/event_logger.c` was removed. Class-A events are
+  persisted via `flash_backend` to the internal flash reserved region
+  (0x103FC000–0x103FFFFF) and replayed on boot; on-target flash validation
+  is pending (host tests use backend mocks).
 - CSP/KISS receive is disabled on the Pico target; UART1 text commands are the
   current ground interface.
 - Several hardware/scope items are descoped for the current baseline (see §4).
@@ -55,7 +59,7 @@ changelog/release notes remain historical and untagged.
 
 | Check | Result | Evidence / limitation |
 |---|---|---|
-| Host build + CTest (clean build outside repo) | **72/72 tests passed** (13.56 s) | Fresh build on 2026-12-19; macOS clang; 138 project warnings (excluding third_party) |
+| Host build + CTest (clean build outside repo) | **72/72 tests passed** (13.56 s); **71/71** on 2026-12-28 (`feat/logger-init`) | Fresh build on 2026-12-19; macOS clang; 138 project warnings (excluding third_party); 2026-12-28 removes duplicate `event_logger_test`, adds SAFE_ENTRY logging tests in `test_fmm`/`test_health_monitor_task` |
 | Pico firmware build (`cubesat_obc_pico`) | **Passed** | ARM GNU 15.2.1; `.text=461176`, `.bss=429588`, `.data=9312`, `.noinit=6924` bytes |
 | Bootloader build (`cubesat_obc_bootloader`) | **Passed** | `.text=23268`, `.bss=6212` bytes |
 | Sanitizers (ASan+UBSan) | **72/72 passed** (historical artifact) | `artifacts/test_results/sanitize_tests.txt`; not re-run in audit |
@@ -140,7 +144,8 @@ These decisions are **design/scope decisions; implementation is pending**.
 - Entry: existing CRITICAL/POST/EPS/deploy timeout/command triggers.
 - Immediate: `ACTUATOR_ENABLE=0`, PWM=0, all DIR=0; payload/camera inactive
   (out of baseline); mode=SAFE in DLA; update `mode_entry_tick`; log
-  `LOG_EVT_SAFE_ENTRY`/`LOG_EVT_MODE_CHANGE` (requires logger init).
+  `LOG_EVT_SAFE_ENTRY`/`LOG_EVT_MODE_CHANGE` (logger initialised at startup;
+  implemented 2026-12-28 on `feat/logger-init`).
 - Active in SAFE: OBC, telemetry/UART1, GPS, I2C housekeeping sensors, W25Q64,
   internal watchdog feed, command processing.
 - Exit: only ground command `MODE=DETUMBLE`/`DEPLOY` with no active CRITICAL
@@ -165,13 +170,13 @@ These decisions are **design/scope decisions; implementation is pending**.
 | POST | Code; 8/10 observed |
 | Actuators (RW/MTQ PWM/DIR) | HAL code exists but not called from tasks; pending implementation |
 | Battery ADC0 read | Implemented in `eps_hal.c` (factor 2.12, 2.5–4.35 V window, INA219 fallback, `adc_init()` on first tick); validated on charged 1S cell 3.96 V / 76 % SoC |
-| Event logger | Two implementations; **not initialised** in firmware |
+| Event logger | Single implementation (`services/log/logger.c`), initialised in `vStartupTask`; SAFE_ENTRY/MODE_CHANGE/POST/SYSTEM_BOOT events recorded; Class-A events flushed to internal-flash log region (top 16 KB, 4 round-robin sectors) and recovered on boot; host-tested, on-target flash validation pending |
 | Payload/camera/radiation/RM3100 | Descoped from current baseline; legacy code remains |
 | SD/FatFs storage | Placeholder/in conflict with W25Q64 CS; not usable |
 | External watchdog TPS3431 | Not installed; descoped |
 
 **Known critical risks:** see audit §8 (R-01 actuators not wired, R-02 SRAM
-usage ~429 KB BSS + 128 KB heap, R-03 logger not initialised, R-04 CSP RX
+usage ~429 KB BSS + 128 KB heap, R-03 logger initialised, Class-A flash persistence implemented (target validation pending), R-04 CSP RX
 disabled, R-05 SD/FatFs conflict, R-06 stale documents, R-07 dirty submodules,
 R-10 command validation/auth, R-11 pin conflicts, R-12 stale main/no tags).
 
@@ -184,7 +189,7 @@ R-10 command validation/auth, R-11 pin conflicts, R-12 stale main/no tags).
 cmake -S . -B build_host -DPICO_ENABLED=OFF -DCMAKE_BUILD_TYPE=Debug
 cmake --build build_host -j
 ctest --test-dir build_host --output-on-failure
-# Expected: 72/72 tests passed
+# Expected: 71/71 tests passed
 
 # Pico firmware (requires ARM toolchain + PICO_SDK_PATH)
 cmake -S . -B build_pico -G Ninja -DPICO_ENABLED=ON \
@@ -239,7 +244,13 @@ pending; HW-018 pending instrumentation.
    inside the 2.5–4.35 V 1S window, else INA219 fallback; `adc_init()` on the
    first EPS tick) and validated 2026-12-27; recalibrate the factor with a
    simultaneous DMM reading if the divider changes.
-3. Initialise one logger implementation and resolve duplicate logger code.
+3. ~~Initialise one logger implementation and resolve duplicate logger code.~~
+   **Implemented 2026-12-28 on `feat/logger-init`**: canonical
+   `services/log/logger.c` initialised in `vStartupTask`, duplicate
+   `core/event_logger.c` removed, task-context `LOG_EVT_SAFE_ENTRY` emitted on
+   SAFE entry; Class-A events persist to internal flash via `flash_backend`
+   and replay on boot (SYS-F-304, host-tested; target validation pending).
+   Follow-up: `LOG` dump command.
 4. Decide/fix UART1 comms scope (text only vs enable CSP RX), SD/FatFs vs W25Q64 conflict.
 5. Run hardware verification HWs with evidence; update SRS/SDD/ICD/RTM/STR as-built.
 6. Clean repository reproducibility (capture pico-sdk `irq.h` patch/submodule state,

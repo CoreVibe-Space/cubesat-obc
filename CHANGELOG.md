@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Event logger initialised at startup**: `vStartupTask` calls `logger_init()` first, so `LOG_EVT_SYSTEM_BOOT`, `LOG_EVT_POST_COMPLETE`, `LOG_EVT_MODE_CHANGE` and `LOG_EVT_SAFE_ENTRY` are recorded.
+- **SAFE entry logging (`LOG_EVT_SAFE_ENTRY`, Class A)**: emitted from task context by `fmm_request_transition(FM_SAFE)`, `vHealthMonitorTask_ForceSafe()` (once per transition, used by the CRITICAL notification and safety-net paths) and the critical-POST path in `obc_main`.
+
+- **Class-A flash persistence (SYS-F-304)**: `services/log/logger.c` flushes every `LOG_CLASS_CRITICAL` record (40 B) via `flash_backend_flush()` — internal flash top 16 KB (`0x103FC000–0x103FFFFF`), 4 round-robin sectors, also when the RAM ring is full — and `logger_init()` replays valid sectors via `flash_backend_recover()` before `LOG_EVT_SYSTEM_BOOT` (Class-A only, capped at `LOG_RING_CAP-1`). Host stub provides no-op recovery; `flash_backend.c` has static overlap assertions against `internal_flash_layout.h`.
+
+### Removed
+- **Duplicate logger implementation** `src/core/event_logger.c` and `tests/unit/test_event_logger.c`; `src/services/log/logger.c` is the single canonical logger (320-entry ring, Class-A protection, task locks, real tick timestamps). Class-A events are persisted via `flash_backend` (SYS-F-304).
+
+### Changed
+- `log_lib` links `core_lib` so `logger.c` resolves `flash_backend_flush/recover` in firmware; `flash_backend` comments corrected to the 4 MB internal flash layout.
+- `fmm_force_safe()` comment corrected (it remains ISR-safe and does not log); task-context callers log `LOG_EVT_SAFE_ENTRY`.
+- Host suite: 71 CTest tests (removed `event_logger_test`, extended `test_fmm` and `test_health_monitor_task`).
+
 ## [0.36.0] — 2026-12-27 — Baseline Audit, ECSS Cycle Completion & Hardware-Verified EPS
 
 ### Added

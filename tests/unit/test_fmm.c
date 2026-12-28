@@ -399,16 +399,22 @@ static void test_mode_name(void)
  * Overrides the strong symbol in logger.c (which is NOT linked into this
  * test).  Records the last call for inspection by the tests below.
  */
-static uint16_t   g_mock_event_id    = 0;
-static log_class_t g_mock_log_class  = (log_class_t)0;
-static uint8_t    g_mock_payload[32] = {0};
-static uint8_t    g_mock_payload_len = 0;
-static uint32_t   g_mock_call_count  = 0;
+static uint16_t g_mock_event_id = 0;
+static log_class_t g_mock_log_class = (log_class_t)0;
+static uint8_t g_mock_payload[32] = {0};
+static uint8_t g_mock_payload_len = 0;
+static uint32_t g_mock_call_count = 0;
+static uint16_t g_mock_event_ids[8] = {0};
+static uint32_t g_mock_event_ids_len = 0;
 
 void log_event(uint16_t event_id, log_class_t log_class, const void *data, uint8_t data_len)
 {
-  g_mock_event_id    = event_id;
-  g_mock_log_class   = log_class;
+  g_mock_event_id = event_id;
+  g_mock_log_class = log_class;
+  if (g_mock_event_ids_len < 8u)
+  {
+    g_mock_event_ids[g_mock_event_ids_len++] = event_id;
+  }
   g_mock_payload_len = (data_len > 32u) ? 32u : data_len;
   memset(g_mock_payload, 0, sizeof(g_mock_payload));
   if (data != NULL && g_mock_payload_len > 0u)
@@ -420,11 +426,13 @@ void log_event(uint16_t event_id, log_class_t log_class, const void *data, uint8
 
 static void reset_mock(void)
 {
-  g_mock_event_id    = 0;
-  g_mock_log_class   = (log_class_t)0;
+  g_mock_event_id = 0;
+  g_mock_log_class = (log_class_t)0;
   g_mock_payload_len = 0;
   memset(g_mock_payload, 0, sizeof(g_mock_payload));
-  g_mock_call_count  = 0;
+  g_mock_call_count = 0;
+  memset(g_mock_event_ids, 0, sizeof(g_mock_event_ids));
+  g_mock_event_ids_len = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -439,8 +447,7 @@ static void test_log_on_transition(void)
   fmm_result_t r = fmm_request_transition(FM_DETUMBLE);
   CHECK(r == FMM_OK, "BOOT->DETUMBLE must succeed");
   CHECK(g_mock_call_count == 1u, "log_event must be called once");
-  CHECK(g_mock_event_id == LOG_EVT_MODE_CHANGE,
-        "log_event must use LOG_EVT_MODE_CHANGE");
+  CHECK(g_mock_event_id == LOG_EVT_MODE_CHANGE, "log_event must use LOG_EVT_MODE_CHANGE");
 
   printf("test_log_on_transition: OK\n");
 }
@@ -455,8 +462,7 @@ static void test_no_log_on_force_safe(void)
 
   force_mode(FM_NOMINAL);
   fmm_force_safe();
-  CHECK(g_mock_call_count == 0u,
-        "fmm_force_safe() must NOT call log_event");
+  CHECK(g_mock_call_count == 0u, "fmm_force_safe() must NOT call log_event");
 
   printf("test_no_log_on_force_safe: OK\n");
 }
@@ -473,10 +479,8 @@ static void test_log_payload_format(void)
   fmm_request_transition(FM_DETUMBLE);
   CHECK(g_mock_call_count == 1u, "log_event must be called once");
   CHECK(g_mock_payload_len == 2u, "payload must be 2 bytes (old, new)");
-  CHECK(g_mock_payload[0] == (uint8_t)FM_BOOT,
-        "payload[0] must be old mode (FM_BOOT)");
-  CHECK(g_mock_payload[1] == (uint8_t)FM_DETUMBLE,
-        "payload[1] must be new mode (FM_DETUMBLE)");
+  CHECK(g_mock_payload[0] == (uint8_t)FM_BOOT, "payload[0] must be old mode (FM_BOOT)");
+  CHECK(g_mock_payload[1] == (uint8_t)FM_DETUMBLE, "payload[1] must be new mode (FM_DETUMBLE)");
 
   printf("test_log_payload_format: OK\n");
 }
@@ -491,8 +495,7 @@ static void test_no_log_on_same_mode(void)
 
   force_mode(FM_NOMINAL);
   fmm_request_transition(FM_NOMINAL);
-  CHECK(g_mock_call_count == 0u,
-        "same-mode request must NOT call log_event");
+  CHECK(g_mock_call_count == 0u, "same-mode request must NOT call log_event");
 
   printf("test_no_log_on_same_mode: OK\n");
 }
@@ -514,8 +517,7 @@ static void test_mode_entry_tick_updates(void)
   /* On host build xTaskGetTickCount() is stubbed to return 0,
    * so we can only verify the value was written (it will be 0).
    * On real hardware this would be a non-zero tick value. */
-  CHECK(tick_after == tick_before + 0u,
-        "mode_entry_tick must be set after transition");
+  CHECK(tick_after == tick_before + 0u, "mode_entry_tick must be set after transition");
 
   printf("test_mode_entry_tick_updates: OK\n");
 }
@@ -523,6 +525,25 @@ static void test_mode_entry_tick_updates(void)
 /* ------------------------------------------------------------------ */
 /* Entry point                                                         */
 /* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+/* Test 16: transition to FM_SAFE logs SAFE_ENTRY then MODE_CHANGE     */
+/* ------------------------------------------------------------------ */
+
+static void test_log_safe_entry_on_transition_to_safe(void)
+{
+  reset_mock();
+
+  force_mode(FM_NOMINAL);
+  fmm_result_t r = fmm_request_transition(FM_SAFE);
+  CHECK(r == FMM_OK, "NOMINAL->SAFE must succeed");
+  CHECK(g_mock_call_count == 2u, "SAFE entry must log two events");
+  CHECK(g_mock_event_ids_len == 2u, "two event ids recorded");
+  CHECK(g_mock_event_ids[0] == LOG_EVT_SAFE_ENTRY, "first event must be LOG_EVT_SAFE_ENTRY");
+  CHECK(g_mock_event_ids[1] == LOG_EVT_MODE_CHANGE, "second event must be LOG_EVT_MODE_CHANGE");
+
+  printf("test_log_safe_entry_on_transition_to_safe: OK\n");
+}
 
 int main(void)
 {
@@ -543,6 +564,7 @@ int main(void)
   test_log_payload_format();
   test_no_log_on_same_mode();
   test_mode_entry_tick_updates();
+  test_log_safe_entry_on_transition_to_safe();
 
   if (g_failures == 0)
   {
