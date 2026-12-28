@@ -26,6 +26,8 @@
 #include "../../include/flight_mode.h"
 #include "../../include/logger.h"
 
+#include "FreeRTOS.h"
+
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -73,6 +75,13 @@ static void force_mode(flight_mode_t m)
 {
   data_layer_init();
   data_layer_set_flight_mode(m);
+}
+
+/* Age the SAFE entry tick so the minimum dwell has elapsed (test helper).
+ * Host xTaskGetTickCount() is 0, so the subtraction relies on unsigned wrap. */
+static void age_safe_entry_tick(uint32_t ms_ago)
+{
+  data_layer_set_mode_entry_tick((uint32_t)(xTaskGetTickCount() - ms_ago));
 }
 
 /* ------------------------------------------------------------------ */
@@ -129,8 +138,9 @@ static void test_from_safe(void)
   fmm_result_t r;
 
   force_mode(FM_SAFE);
+  age_safe_entry_tick(5000u);
   r = fmm_request_transition(FM_DETUMBLE);
-  CHECK(r == FMM_OK, "SAFE->DETUMBLE must be OK");
+  CHECK(r == FMM_OK, "SAFE->DETUMBLE must be OK after dwell");
 
   force_mode(FM_SAFE);
   r = fmm_request_transition(FM_NOMINAL);
@@ -360,6 +370,7 @@ static void test_fault_block(void)
   /* Non-critical fault must NOT block transitions */
   g_sim_fault_level = FAULT_LEVEL_ERROR;
   force_mode(FM_SAFE);
+  age_safe_entry_tick(5000u);
   r = fmm_request_transition(FM_DETUMBLE);
   CHECK(r == FMM_OK, "ERROR-level fault must NOT block transitions");
 
@@ -522,6 +533,100 @@ static void test_mode_entry_tick_updates(void)
   printf("test_mode_entry_tick_updates: OK\n");
 }
 
+
+/* ------------------------------------------------------------------ */
+/* T-DWELL-01: SAFE dwell blocks exit until 5000 ms elapsed            */
+/* ------------------------------------------------------------------ */
+
+static void test_safe_dwell_blocks_until_elapsed(void)
+{
+  force_mode(FM_SAFE);
+
+  fmm_result_t r = fmm_request_transition(FM_DETUMBLE);
+  CHECK(r == FMM_ERR_SAFE_DWELL, "fresh SAFE entry must refuse DETUMBLE (dwell)");
+  CHECK(fmm_get_mode() == FM_SAFE, "mode must stay FM_SAFE while dwell active");
+  CHECK(data_layer_get_flight_mode() == FM_SAFE, "DLA must stay FM_SAFE during dwell");
+
+  age_safe_entry_tick(4999u);
+  r = fmm_request_transition(FM_DETUMBLE);
+  CHECK(r == FMM_ERR_SAFE_DWELL, "4999 ms must still be refused");
+
+  age_safe_entry_tick(5000u);
+  r = fmm_request_transition(FM_DETUMBLE);
+  CHECK(r == FMM_OK, "5000 ms must allow SAFE->DETUMBLE");
+  CHECK(fmm_get_mode() == FM_DETUMBLE, "mode must become FM_DETUMBLE after dwell");
+
+  printf("test_safe_dwell_blocks_until_elapsed: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* T-DWELL-02: dwell restarts on force_safe and on request SAFE        */
+/* ------------------------------------------------------------------ */
+
+static void test_safe_dwell_restarts(void)
+{
+  force_mode(FM_SAFE);
+  age_safe_entry_tick(10000u);
+  CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_OK, "aged SAFE->DETUMBLE allowed");
+
+  fmm_force_safe();
+  CHECK(fmm_get_mode() == FM_SAFE, "force_safe re-enters FM_SAFE");
+  CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_ERR_SAFE_DWELL,
+        "force_safe must restart the dwell timer");
+
+  force_mode(FM_NOMINAL);
+  CHECK(fmm_request_transition(FM_SAFE) == FMM_OK, "NOMINAL->SAFE request");
+  CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_ERR_SAFE_DWELL,
+        "request_transition(FM_SAFE) must restart the dwell timer");
+
+  printf("test_safe_dwell_restarts: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* T-DWELL-03: CRITICAL fault takes precedence over dwell              */
+/* ------------------------------------------------------------------ */
+
+static void test_safe_dwell_fault_precedence(void)
+{
+  g_sim_fault_level = FAULT_LEVEL_CRITICAL;
+
+  force_mode(FM_SAFE);
+  fmm_result_t r = fmm_request_transition(FM_DETUMBLE);
+  CHECK(r == FMM_ERR_FAULT_BLOCK, "CRITICAL fault must win over dwell (fresh)");
+
+  age_safe_entry_tick(6000u);
+  r = fmm_request_transition(FM_DETUMBLE);
+  CHECK(r == FMM_ERR_FAULT_BLOCK, "CRITICAL fault must still block after dwell");
+
+  g_sim_fault_level = FAULT_LEVEL_NONE;
+  CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_OK,
+        "cleared fault + elapsed dwell allows SAFE->DETUMBLE");
+
+  printf("test_safe_dwell_fault_precedence: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* T-DWELL-04: matrix restrictions unchanged after dwell elapsed       */
+/* ------------------------------------------------------------------ */
+
+static void test_safe_dwell_matrix_unchanged(void)
+{
+  force_mode(FM_SAFE);
+  age_safe_entry_tick(6000u);
+
+  CHECK(fmm_request_transition(FM_NOMINAL) == FMM_ERR_NOT_ALLOWED,
+        "SAFE->NOMINAL must stay NOT_ALLOWED after dwell");
+  CHECK(fmm_request_transition(FM_DIAGNOSTIC) == FMM_ERR_NOT_ALLOWED,
+        "SAFE->DIAGNOSTIC must stay NOT_ALLOWED after dwell");
+  CHECK(fmm_request_transition(FM_BOOT) == FMM_ERR_NOT_ALLOWED,
+        "SAFE->BOOT must stay NOT_ALLOWED after dwell");
+  CHECK(fmm_request_transition(FM_PAYLOAD) == FMM_ERR_NOT_ALLOWED,
+        "SAFE->PAYLOAD must stay NOT_ALLOWED after dwell");
+  CHECK(fmm_get_mode() == FM_SAFE, "mode must remain FM_SAFE");
+
+  printf("test_safe_dwell_matrix_unchanged: OK\n");
+}
+
 /* ------------------------------------------------------------------ */
 /* Entry point                                                         */
 /* ------------------------------------------------------------------ */
@@ -565,6 +670,10 @@ int main(void)
   test_no_log_on_same_mode();
   test_mode_entry_tick_updates();
   test_log_safe_entry_on_transition_to_safe();
+  test_safe_dwell_blocks_until_elapsed();
+  test_safe_dwell_restarts();
+  test_safe_dwell_fault_precedence();
+  test_safe_dwell_matrix_unchanged();
 
   if (g_failures == 0)
   {

@@ -28,6 +28,7 @@
 
 #include "FreeRTOS.h"
 #include "actuator_output.h"
+#include "config.h"
 #include "data_layer.h"
 #include "fault_manager.h"
 #include "flight_mode.h"
@@ -111,6 +112,18 @@ fmm_result_t fmm_request_transition(flight_mode_t target)
     if (!g_allowed[current][target])
     {
       return FMM_ERR_NOT_ALLOWED;
+    }
+
+    /* Leaving FM_SAFE requires the minimum dwell since SAFE entry
+     * (uint32 tick subtraction handles wrap on the Pico target). */
+    if (current == FM_SAFE)
+    {
+      uint32_t elapsed_ms =
+          (uint32_t)((xTaskGetTickCount() - data_layer_get_mode_entry_tick()) * portTICK_PERIOD_MS);
+      if (elapsed_ms < FMM_SAFE_MIN_DWELL_MS)
+      {
+        return FMM_ERR_SAFE_DWELL;
+      }
     }
   }
 

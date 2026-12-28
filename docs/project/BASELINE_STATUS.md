@@ -166,8 +166,10 @@ actuator/SAFE electrical outputs were implemented on 2026-12-28 (merged into
   and drives `ACTUATOR_ENABLE=0`, PWM=0 and all DIR=0 (ISR-safe). Mode gating
   enables the MTQ group only in DETUMBLE and the RW group only in
   NOMINAL/DIAGNOSTIC (DIAGNOSTIC assumption: PID path commands RW). SAFE-entry
-  logging is implemented (logger initialised at startup); the 5 s minimum dwell
-  remains pending.
+  logging is implemented (logger initialised at startup). The 5 s minimum SAFE
+  dwell is enforced in `fmm_request_transition()` (`FMM_SAFE_MIN_DWELL_MS`,
+  `FMM_ERR_SAFE_DWELL`) and restarts on every SAFE entry; ground `MODE=`/`DEPLOY`
+  report the dwell refusal. No automatic SAFE exit path exists.
 
 ---
 

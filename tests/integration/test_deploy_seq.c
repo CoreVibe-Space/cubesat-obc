@@ -253,6 +253,8 @@ static void test_post_fail_then_ground_override(void)
   CHECK(mode == FM_SAFE, "T-DEPLOY-02 step 2: mode must be FM_SAFE after force");
 
   /* ---- Step 3: DEPLOY from SAFE must succeed (ground override) ---- */
+  /* Age the SAFE entry tick so the 5 s minimum dwell is satisfied. */
+  data_layer_set_mode_entry_tick((uint32_t)(xTaskGetTickCount() - 5000u));
   fmm_request_transition(FM_DETUMBLE);
   mode = data_layer_get_flight_mode();
   CHECK(mode == FM_DETUMBLE, "T-DEPLOY-02 step 3: DEPLOY from SAFE must transition to DETUMBLE");

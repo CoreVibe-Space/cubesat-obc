@@ -237,7 +237,9 @@ static void test_safe_latch_and_authorised_exit(void)
   CHECK(s_pin_level[ACTUATOR_ENABLE_PIN] == false, "rail stays low while latched");
   CHECK(s_pwm_enable_calls[0][0] == 0, "no RW slice enable while latched");
 
-  /* Authorised SAFE exit clears the latch; next control step enables. */
+  /* Authorised SAFE exit clears the latch; next control step enables.
+   * Age the SAFE entry tick so the 5 s minimum dwell is satisfied. */
+  data_layer_set_mode_entry_tick((uint32_t)(0u - 5000u));
   CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_OK, "SAFE->DETUMBLE allowed");
   actuator_output_mode_apply(FM_DETUMBLE);
   CHECK(s_pin_level[ACTUATOR_ENABLE_PIN] == true, "rail enabled after authorised exit");

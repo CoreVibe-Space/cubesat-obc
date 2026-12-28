@@ -1336,6 +1336,32 @@ void test_text_mode_failed(void)
   printf("test_text_mode_failed PASS\n");
 }
 
+void test_text_mode_safe_dwell(void)
+{
+  test_clear_uart_output();
+  reset_mocks();
+  mock_fmm_result = FMM_ERR_SAFE_DWELL;
+
+  test_run_text_command("MODE=DETUMBLE");
+  const char *out = test_get_uart_output();
+  assert(strstr(out, "SAFE DWELL ACTIVE") != NULL);
+  printf("test_text_mode_safe_dwell PASS\n");
+}
+
+void test_text_deploy_safe_dwell(void)
+{
+  test_clear_uart_output();
+  reset_mocks();
+  mock_current_mode = FM_SAFE;
+  mock_fmm_result = FMM_ERR_SAFE_DWELL;
+
+  test_run_text_command("DEPLOY");
+  const char *out = test_get_uart_output();
+  assert(strstr(out, "SAFE dwell active") != NULL);
+  assert(last_deploy_flag == false);
+  printf("test_text_deploy_safe_dwell PASS\n");
+}
+
 /* GPS commands */
 void test_text_gps_with_fix(void)
 {
@@ -2174,6 +2200,8 @@ int main()
   test_text_mode_not_allowed();
   test_text_mode_fault_block();
   test_text_mode_failed();
+  test_text_mode_safe_dwell();
+  test_text_deploy_safe_dwell();
 
   test_text_gps_with_fix();
   test_text_gps_no_fix();

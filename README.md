@@ -61,14 +61,15 @@ pending bench validation):
 - TB6612 wiring: `AIN1=PWM`, `AIN2=DIR` (plus `PWMA`/`STBY` tied to
   `ACTUATOR_ENABLE`); reverse uses inverted duty (`1-d`), no extra inverter.
   Implemented in `src/actuators/actuator_output.c` (`actuator_output_*`).
-- SAFE MODE electrical outputs (see
+- SAFE MODE electrical policy (see
   [BASELINE_STATUS.md](docs/project/BASELINE_STATUS.md) §4.3): SAFE entry
-  calls `safety_outputs_apply()` (`ACTUATOR_ENABLE=0`, PWM=0, DIR=0);
-  DETUMBLE enables MTQ only, NOMINAL/DIAGNOSTIC enable RW only. Telemetry,
-  commands, GPS, housekeeping sensors and internal watchdog remain active.
-  Still pending: the 5 s minimum dwell before SAFE exit (exit only by
-  `MODE=DETUMBLE`/`DEPLOY` with no active CRITICAL fault; WDT/POST critical
-  latches require clean `REBOOT`; no automatic exit).
+  calls `safety_outputs_apply()` (`ACTUATOR_ENABLE=0`, PWM=0, DIR=0) and emits
+  `LOG_EVT_SAFE_ENTRY`; DETUMBLE enables MTQ only, NOMINAL/DIAGNOSTIC enable RW
+  only; telemetry, commands, GPS, housekeeping sensors and internal watchdog
+  remain active; exit only by `MODE=DETUMBLE`/`DEPLOY` with no active CRITICAL
+  fault; WDT/POST critical latches require clean `REBOOT`; minimum 5 s dwell
+  enforced in `fmm_request_transition()` (`FMM_ERR_SAFE_DWELL`); no automatic
+  exit.
 - Radio baseline: UART1 text (CSP/KISS receive out of scope for now).
 
 ## Known limitations / pending work

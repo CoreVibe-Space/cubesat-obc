@@ -437,6 +437,10 @@ static void cmd_mode(const char *cmd)
     {
       snprintf(buf, sizeof(buf), "[CMD] MODE=%d BLOCKED BY FAULT\r\n", mode);
     }
+    else if (result == FMM_ERR_SAFE_DWELL)
+    {
+      snprintf(buf, sizeof(buf), "[CMD] MODE=%d SAFE DWELL ACTIVE\r\n", mode);
+    }
     else
     {
       snprintf(buf, sizeof(buf), "[CMD] MODE=%d FAILED\r\n", mode);
@@ -794,6 +798,10 @@ static void cmd_deploy(const char *cmd)
     {
       data_layer_set_deploy_in_progress(true);
       uart1_puts_safe("[CMD] DEPLOY: transition to DETUMBLE\r\n");
+    }
+    else if (r == FMM_ERR_SAFE_DWELL)
+    {
+      uart1_puts_safe("[CMD] DEPLOY: SAFE dwell active\r\n");
     }
     else
     {
