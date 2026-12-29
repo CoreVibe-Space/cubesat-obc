@@ -436,6 +436,26 @@ pinning is gated on HW stability and is tracked for v1.0.0.
 
 ---
 
+## v0.37.1 — Coverity Static-Analysis Fixes (2026-12-29)
+
+**Status**: 🟡 Release candidate (PR to `main`; tag to be created on merge)
+**Branch**: `release/v0.37.1` (from `dev`, PR #87)
+
+### Highlights
+- **Coverity Scan cleanup (14 findings)**: `deploy_monitor_step()` now checks the mode-timeout `fmm_request_transition()` result and logs a warning on failure (CID 1696489)
+- **Test hardening**: deterministic xorshift32 PRNG replaces `srand()`/`rand()` (CID 1663934/1663937); checked returns for `fmm_request_transition()`, `actuator_output_init()`, `chmod()` and `system()` (CID 1696491–1696497, 1663936); compile-time pin-map assertions (CID 1696490); `attitude_dynamics_init()` test stub initialises the state (CID 1664025/1664026)
+- **Host tests**: 74/74 CTest passing
+- **No firmware behaviour change** beyond warning logging on the deploy monitor timeout failure path
+
+### Components
+| Component | Status |
+|-----------|--------|
+| `deploy_monitor` timeout path | ✅ Return value checked + warning log |
+| Coverity findings | ✅ 14 resolved |
+| Host test suite | ✅ 74/74 passing |
+
+---
+
 ## v1.0.0 — Flight Ready (TBD)
 
 **Status**: ⏳ Planned — SMP enablement + flight qualification  

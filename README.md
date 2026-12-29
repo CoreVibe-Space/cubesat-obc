@@ -12,9 +12,9 @@ host-testable test suite.
 > Many legacy ECSS documents predate the current technical audit and contain
 > known contradictions with the code; see [docs/README.md](docs/README.md).
 >
-> Active development branch: `dev`. Latest tagged release `v0.36.0` (2026-12-27);
-> release candidate `v0.37.0` (2026-12-29) is prepared from `dev` on
-> `release/v0.37.0` for merge into `main`.
+> Active development branch: `dev`. Latest tagged release `v0.37.0` (2026-12-29);
+> release candidate `v0.37.1` (2026-12-29) is prepared from `dev` on
+> `release/v0.37.1` for merge into `main`.
 
 **License:** MIT — see [LICENSE](LICENSE).  
 **Target:** Raspberry Pi Pico 2W / RP2350 (Cortex-M33).  

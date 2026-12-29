@@ -40,11 +40,11 @@ It is **not yet a flight-validated baseline**. The main gaps are:
 
 | Item | State |
 |---|---|
-| Active branch | `dev` (tracking `origin/dev`); RC branch `release/v0.37.0` |
-| HEAD | `dev` at PR #84 merge (`88b7644`, 2026-12-29): Option A actuators, SAFE dwell, logger persistence, `LOG`, RP2350-E19 `REBOOT` fix |
-| `main` | still at `v0.36.0` (2026-12-27); `release/v0.37.0` RC PR pending |
-| Tags / releases | `v0.36.0` (2026-12-27); `v0.37.0` RC prepared (2026-12-29) |
-| Documented versions | `CMakeLists.txt` = CHANGELOG = RELEASE_NOTES = 0.37.0 (2026-12-29); ECSS documents still cite 0.29.0 (historical) |
+| Active branch | `dev` (tracking `origin/dev`); RC branch `release/v0.37.1` |
+| HEAD | `dev` at PR #89 merge (`b4a4b79`, 2026-12-29): 14 Coverity Scan fixes (deploy monitor timeout check + test hardening, compile-time pin-map assertions) |
+| `main` | `v0.37.0` released (2026-12-29); `release/v0.37.1` RC PR pending |
+| Tags / releases | `v0.37.0` (2026-12-29); `v0.37.1` RC prepared (2026-12-29) |
+| Documented versions | `CMakeLists.txt` = CHANGELOG = RELEASE_NOTES = 0.37.1 (2026-12-29); ECSS documents still cite 0.29.0 (historical) |
 | Submodules | `libcsp` (v2.1-72, local modifications), `FreeRTOS-Kernel` (V10.4.0-kernel-only-806), `pico-sdk` (2.2.0, local `hardware/irq.h` change + dirty nested submodules) |
 | Reproducibility | `scripts/apply_patches.sh` covers libcsp only; `pico-sdk/irq.h` change is not captured in `patches/` |
 | Licence | MIT (`LICENSE`) |
