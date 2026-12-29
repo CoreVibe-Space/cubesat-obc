@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] — 2026-12-29 — Option A Actuators, SAFE Dwell, Logger Persistence & REBOOT Fix
+
 ### Added
 - **Actuator output layer (Option A)**: `config/pico_pins.h` now holds the approved Option A pin map (RW PWM/DIR, MTQ PWM/DIR, `ACTUATOR_ENABLE`, SPI flash CS, I2C0, UART0/1, ADC battery/sun); descoped legacy pins moved to `config/pico_pins_legacy.h`.
 - **`actuator_output`** (`src/actuators/actuator_output.c`, `include/actuator_output.h`) + `pin_hal`: TB6612 (RW) / DRV8833 (MTQ) signed command mapping (`c>0` → DIR=0/duty=c; `c<0` → DIR=1/duty=`1-|c|`; clamped, non-finite → safe), `ACTUATOR_ENABLE`, mode gating (DETUMBLE → MTQ only; NOMINAL/DIAGNOSTIC → RW only) and ISR-safe `safety_outputs_apply()` (`ACTUATOR_ENABLE=0`, PWM=0, DIR=0).
