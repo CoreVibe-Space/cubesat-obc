@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Security MVP v1 design (S0)**: `docs/security/SECURITY_MVP_V1.md` (scope, threat model, decisions, cross-project plan), `docs/protocol/SECURE_LINK_V1.md` (wire contract: ChaCha20-Poly1305 + HKDF-SHA-256 over CSP/KISS, encrypted/authenticated telemetry, `boot_id`/`seq` anti-replay) and shared test vectors in `docs/protocol/test-vectors/secure_link_v1.json`.
 - **EPS ADC0 conversion helpers and host coverage**: `eps_adc_raw_to_cell_voltage()` and `eps_select_battery_voltage()` (`include/eps.h`, `src/drivers/eps_hal.c`) are now portable and exercised by `test_eps_hal` (conversion formula endpoints and nominal points, 1S window edges 2.5–4.35 V, INA219 fallback and ADC-failure path).
 
 ### Fixed

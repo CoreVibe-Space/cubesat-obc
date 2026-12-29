@@ -11,6 +11,15 @@
 > code and the baseline status. This documentation set is based on a technical
 > audit performed in December 2026.
 
+## Security & Protocol (active contract)
+
+- [`security/SECURITY_MVP_V1.md`](security/SECURITY_MVP_V1.md) — Security MVP
+  scope, threat model, decisions and cross-project plan.
+- [`protocol/SECURE_LINK_V1.md`](protocol/SECURE_LINK_V1.md) — Secure Link v1
+  wire contract (ChaCha20-Poly1305 + HKDF-SHA-256 over CSP/KISS).
+- [`protocol/test-vectors/secure_link_v1.json`](protocol/test-vectors/secure_link_v1.json)
+  — shared test vectors for OBC and ground station.
+
 **Project**: CubeSat On-Board Computer (RP2350 / Pico 2W)
 **Standard**: ECSS-E-ST-40C, ECSS-E-ST-10C, ECSS-Q-ST-80C
 **ECSS Cycle**: ✅ **COMPLETE** (SRR→PDR→CDR→TRR→AR→FRR — all 6 gates closed)
