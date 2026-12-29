@@ -91,6 +91,7 @@ changelog/release notes remain historical and untagged.
 | `POWER_TEST` / `SOLAR_TEST` (2026-12-27) | `[CMD] POWER: V=4816 mV, I=154 mA, P=741 mW`; `[CMD] SOLAR: V=4340 mV, I=1 mA, P=2 mW` (GS sketch keeps `[CMD]` prefix) |
 | GPS (2026-12-27) | Fix cached (`gps_valid=1`, sats 4..12, alt 24.8 m) but NEO-7M stream stops after boot (`[gps_task] GPS no data timeout`); `GPSSTATS` rx=154, chksum_err=11, fix_valid=17 — live NMEA wiring/antenna pending |
 | GS MCU link (2026-12-27) | Arduino Nano CH340 9600 8N1; 20 ms binary-frame resync timeout after mid-frame resets; full stack parser success 100 % |
+| `REBOOT` / watchdog (2026-12-28) | Hardware-verified on Pico 2W: `REBOOT` drops USB at ~0.5 s and returns at ~1.2 s (bootloader + app), `FAULTS: OK`, telemetry resumes 1 Hz; 35 s stable window with 1 boot, HealthMon tick every 5 s, 13798 telemetry records recovered from W25Q64 |
 
 ---
 

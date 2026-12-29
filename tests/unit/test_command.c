@@ -240,6 +240,11 @@ void watchdog_reboot(uint32_t pc, uint32_t sp, uint32_t delay_ms)
   (void)pc; (void)sp; (void)delay_ms;
 }
 
+void watchdog_hal_reset(void)
+{
+  /* mock: REBOOT command reset trigger */
+}
+
 /* uart1 extern — satisfied here since pico_stubs.h declares the type */
 uart_inst_t *const uart1 = NULL;
 

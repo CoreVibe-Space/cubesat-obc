@@ -293,7 +293,7 @@ static void vStartupTask(void *pvParameters)
       "Telemetry");
   CHK(xTaskCreate(vCommandTask, "Command", 2048, NULL, tskIDLE_PRIORITY + 2, HPTR(h_cmd)),
       "Command");
-  CHK(xTaskCreate(vHealthMonitorTask, "HealthMon", 2048, NULL, tskIDLE_PRIORITY + 1,
+  CHK(xTaskCreate(vHealthMonitorTask, "HealthMon", 2048, NULL, tskIDLE_PRIORITY + 2,
                   HPTR(h_health)),
       "HealthMon");
 
@@ -414,11 +414,12 @@ int main(void)
   xTaskCreate(vStartupTask, "Startup", 2048, NULL, configMAX_PRIORITIES - 1, NULL);
 
   /* Enable hardware watchdog before starting any tasks.
-   * Timeout: 8 000 ms — allows ~1.5 missed health-monitor ticks (5 s each)
-   * before a forced reset.  Configured BEFORE vTaskStartScheduler so the
-   * watchdog counts from boot, not from the first health-monitor feed.
+   * Timeout: 15 000 ms — allows ~2 missed health-monitor ticks (5 s each)
+   * before a forced reset (plus slack for the first tick while startup
+   * finishes).  Configured BEFORE vTaskStartScheduler so the watchdog
+   * counts from boot, not from the first health-monitor feed.
    * pause_on_debug=false inside the HAL so single-core RP2350 WDT works. */
-  watchdog_hal_init(8000);
+  watchdog_hal_init(15000);
 
   printf("[BOOT] starting scheduler...\r\n");
   fflush(stdout);

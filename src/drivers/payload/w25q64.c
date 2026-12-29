@@ -36,6 +36,7 @@
   #include "hardware/gpio.h"
   #include "hardware/spi.h"
   #include "pico/time.h"
+  #include "pico_pins.h"
 
   #include <stdio.h>
   #include <string.h>
@@ -130,6 +131,10 @@ w25q64_status_t w25q64_init(void)
   printf("w25q64: Initialized (M=%02X T=%02X C=%02X)\n", id.manufacturer_id, id.memory_type,
          id.capacity);
 
+  /* ID read works at the conservative init clock; switch to the fast clock
+   * for data access (0x03 read is supported up to ~50 MHz on W25Q64JV). */
+  spi_set_baudrate(SPI0_PORT, SPI0_BAUD_RATE_FAST);
+
   s_initialized = true;
   return W25Q64_OK;
 }
@@ -193,9 +198,19 @@ w25q64_status_t w25q64_read(uint32_t addr, uint8_t *buf, uint32_t len)
   spi_transfer((addr >> 8) & 0xFF);
   spi_transfer(addr & 0xFF);
 
-  for (uint32_t i = 0; i < len; i++)
+  /* Bulk data phase: send zeros and capture the response in chunks instead
+   * of one blocking spi_write_read_blocking() call per byte. */
+  static const uint8_t zeros[64] = {0};
+  uint32_t off = 0;
+  while (off < len)
   {
-    buf[i] = spi_transfer(0x00);
+    uint32_t chunk = len - off;
+    if (chunk > sizeof(zeros))
+    {
+      chunk = sizeof(zeros);
+    }
+    spi_transfer_buf(zeros, buf + off, chunk);
+    off += chunk;
   }
   cs_deselect();
 

@@ -74,6 +74,10 @@ void vHealthMonitorTask(void *pvParameters)
   printf("[health_monitor_task] Started\n");
   fflush(stdout);
 
+  /* Feed once immediately on task start so the watchdog does not count
+   * the whole subsystem startup time against the first 5 s interval. */
+  watchdog_hal_feed();
+
   while (1)
   {
     uint32_t ulNotifiedValue = 0;

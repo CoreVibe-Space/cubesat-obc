@@ -51,10 +51,12 @@ python3 scripts/combine_uf2.py \
 
 1. **Hold BOOTSEL button** on Pico 2W
 2. **Connect Pico 2W to USB** (while holding BOOTSEL)
-   - Pico will appear as **RPI-RP2** mass storage
+   - Pico will appear as **RP2350** mass storage (RP2350 boards; `RPI-RP2` was RP2040)
+   - macOS mounts it at `/Volumes/RP2350`, Linux at `/media/$USER/RP2350`
 3. **Copy the combined UF2**:
    ```bash
-   cp cubesat_obc_combined.uf2 /media/$USER/RPI-RP2/
+   cp cubesat_obc_combined.uf2 /Volumes/RP2350/     # macOS
+   # cp cubesat_obc_combined.uf2 /media/$USER/RP2350/  # Linux
    ```
 4. **Pico reboots automatically** ✅
    - Bootloader runs CRC32 validation on Slot A
@@ -64,8 +66,15 @@ python3 scripts/combine_uf2.py \
 ### Method B: picotool
 
 ```bash
-picotool load -x cubesat_obc_combined.uf2
+# single images only (bootloader or firmware UF2)
+picotool load -x build_pico/bootloader/cubesat_obc_bootloader.uf2
+picotool load -x build_pico/src/cubesat_obc_pico.uf2
 ```
+
+> The **combined** UF2 keeps the `elf2uf2` family-id metadata block at
+> `0x10FFFF00`, and `picotool load` rejects it
+> (`File size 0x100 starting at 0xffff00 is too big to fit in flash size 0x400000`).
+> For the combined image use Method A (copy the file to `/Volumes/RP2350`).
 
 ### Method C: Flash only the bootloader
 
@@ -82,45 +91,33 @@ picotool load -x build_pico/bootloader/cubesat_obc_bootloader.uf2
 
 ### Serial console
 
-Connect at 115200 baud (the bootloader emits no serial output by default).
+USB CDC (`/dev/cu.usbmodem*` on macOS, `/dev/ttyACM0` on Linux) at **115200**:
+stdout only, prints only while a host has the port open. Commands are accepted
+only on **UART1 (HC-12, 9600)** through the ground station.
 Once the firmware starts, you should see FreeRTOS startup messages:
 
 ```bash
-minicom -D /dev/ttyACM0 -b 115200
+minicom -D /dev/cu.usbmodem111401 -b 115200
 # or
-screen /dev/ttyACM0 115200
+screen /dev/cu.usbmodem111401 115200
 ```
 
-### POST code readback (SRAM diagnostics)
+### Boot metadata / boot diagnostics
 
-If the board does not boot, read the POST code from SRAM (retained across soft
-reset). Use a debugger or a small RAM-read helper:
-
-| Address | Content |
-|---------|---------|
-| `0x20040000` | POST code (see below) |
-| `0x20040004` | Valid marker = `0x504F5354` ("POST") |
-
-**POST code values** (`bootloader/bootloader.c`):
-
-| Code | Meaning |
-|------|---------|
-| `0` | Booted from Slot A OK |
-| `1` | Booted from Slot B OK |
-| `2` | Booted from golden restore OK |
-| `3` | Slot A CRC32 FAIL |
-| `4` | Slot B CRC32 FAIL |
-| `5` | Golden restore FAIL (SPI/erase error) |
-| `6` | Golden restore CRC32 FAIL (halt) |
-
-### Boot metadata (FMM sector, `0x10310000`)
-
-Read back the boot metadata to see failure counts and last boot reason:
+The bootloader writes `boot_status_t` to SRAM (`0x2007FF00`, magic
+`0xB007B007`) and a `boot_log_entry_t` (32 B) ring to flash at `0x10311000`;
+`boot_meta_t` lives at `0x10221000`. After a failure (or in BOOTSEL mode) dump
+them with `picotool save -r`:
 
 ```bash
-# Using picotool (needs debug build)
-picotool info -b
+diskutil unmount /Volumes/RP2350
+picotool save -r 0x10221000 0x10222000 boot_meta.bin       # boot_meta_t sector
+picotool save -r 0x10310000 0x10312000 fmm_bootlog.bin     # slot meta (+0x40/+0x80) + boot log (+0x1000)
 ```
+
+Field layouts, reset-cause decoding, the RP2350-E19 warm-reset rule and a
+symptom/cause table are documented in
+[BOOT_AND_RESET.md](BOOT_AND_RESET.md).
 
 ---
 
@@ -149,6 +146,7 @@ picotool info -b
 
 ## Related Documentation
 
+- [BOOT_AND_RESET.md](BOOT_AND_RESET.md) — Boot chain, warm reset / REBOOT, watchdog config, diagnostics
 - [BUILD_GUIDE.md](BUILD_GUIDE.md) — Build instructions (CI pipeline, individual targets)
 - [MEMORY_MAP.md](MEMORY_MAP.md) — Complete flash and SRAM layout
 - [`bootloader/bootloader.c`](../../bootloader/bootloader.c) — Boot flow source
@@ -156,5 +154,5 @@ picotool info -b
 
 ---
 
-**Last Updated**: 2026-06-24  
+**Last Updated**: 2026-12-28  
 **Status**: Ready for flashing ✅

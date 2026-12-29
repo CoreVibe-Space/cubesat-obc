@@ -23,6 +23,7 @@
 #include "sun_sensor.h"
 #include "task.h"
 #include "telemetry_task.h"
+#include "watchdog_hal.h"
 #include "wcet_profiler.h"
 
 #include <csp/csp.h>
@@ -190,7 +191,7 @@ static void cmd_reboot(const char *cmd)
   uart1_puts_safe("[CMD] REBOOT OK\r\n");
   printf("[command_task] Text command: REBOOT\r\n");
   vTaskDelay(pdMS_TO_TICKS(100));
-  watchdog_reboot(0, 0, 10);
+  watchdog_hal_reset();
 }
 
 static void cmd_status(const char *cmd)
@@ -927,7 +928,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
     printf("[command_task] Executing REBOOT command. Rebooting system...\n");
     vTaskDelay(pdMS_TO_TICKS(100));  // allow logs to flush
 #ifdef PICO_BUILD
-    watchdog_reboot(0, 0, 10);
+    watchdog_hal_reset();
 #else
     printf("Simulating reboot on host.\n");
 #endif

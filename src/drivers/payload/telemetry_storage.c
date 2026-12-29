@@ -10,6 +10,9 @@
 #include <string.h>
 
 #ifdef PICO_BUILD
+  #include "FreeRTOS.h"
+  #include "task.h"
+
   #include <stdio.h>
 
   /* Storage layout for 8MB W25Q64 */
@@ -46,6 +49,7 @@ bool telemetry_storage_init(void)
   uint8_t check_buf[TELEMETRY_RECORD_SIZE];
   s_current_addr = TELEMETRY_BASE_ADDR;
 
+  uint32_t scanned = 0;
   while (s_current_addr < TELEMETRY_MAX_ADDR)
   {
     if (w25q64_read(s_current_addr, check_buf, TELEMETRY_RECORD_SIZE) != W25Q64_OK)
@@ -60,6 +64,13 @@ bool telemetry_storage_init(void)
     }
 
     s_current_addr += TELEMETRY_RECORD_SIZE;
+
+    /* This task runs above the watchdog feeder; yield periodically so
+     * lower-priority tasks are not starved during a long boot scan. */
+    if ((++scanned & 0x1Fu) == 0u)
+    {
+      taskYIELD();
+    }
   }
 
   s_records_written = (s_current_addr - TELEMETRY_BASE_ADDR) / TELEMETRY_RECORD_SIZE;

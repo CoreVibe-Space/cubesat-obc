@@ -33,3 +33,8 @@ void watchdog_hal_clear_triggered(void)
 {
   /* no-op on host */
 }
+
+void watchdog_hal_reset(void)
+{
+  /* no-op on host */
+}

@@ -28,6 +28,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `fmm_force_safe()` comment corrected (it remains ISR-safe and does not log); task-context callers log `LOG_EVT_SAFE_ENTRY`.
 - `fmm_result_t` gains `FMM_ERR_SAFE_DWELL = 4` (additive).
 
+### Documentation
+- **`docs/dev/BOOT_AND_RESET.md`**: complete boot chain (bootrom → bootloader → app), warm-reset/`REBOOT` sequence, watchdog tick/timeout/feed configuration, RP2350-E19 rule (`PSM.FRCE_OFF` must be 0 before reset), boot record layouts (`boot_meta_t`, `boot_log_entry_t`, `boot_status_t`), diagnostic runbook (ground station/CDC/BOOTSEL, metadata dumps, symptom table) and a change checklist; `docs/dev/FLASHING_GUIDE.md`, `docs/dev/MEMORY_MAP.md` and `docs/README.md` updated to match the as-built addresses and flashing flow.
+
+### Fixed
+- **`REBOOT` on RP2350 A2 (RP2350-E19 workaround)**: the bootloader no longer forces core 1 off via `PSM.FRCE_OFF.PROC1` and clears `PSM.FRCE_OFF` before jumping to the app. The A2 bootrom asserts `FRCE_OFF == 0` on every boot, and a leftover force-off bit made every warm reset (watchdog/software) hang before the bootloader ran (recoverable only by a power cycle). `REBOOT` now returns to bootloader + app in ≈1 s (hardware-verified, 2/2).
+- **Bootloader watchdog handling**: disable the watchdog on entry and preserve `scratch[4]` across the pre-jump `watchdog_enable()` so deliberate reboots are not reported as `FAULT_WDT_KICK_MISSED`; the bootloader runs `runtime_init_clocks()` for a valid 1 MHz `time_us_32()` tick.
+- **Hardware watchdog tick**: `watchdog_hal_init()` starts the tick with `watchdog_start_tick(12)` (1 MHz from 12 MHz clk_ref); `cycles=0` produced no ticks and left the watchdog inert. Timeout is 15 s and `HealthMon` feeds once immediately on start.
+- **Watchdog starvation during telemetry storage scan**: `w25q64_read()` uses bulk SPI transfers at 10 MHz (after the ID probe), `telemetry_storage_init()` yields while scanning its records, and `HealthMon` runs at `tskIDLE_PRIORITY + 2` so telemetry/command tasks cannot starve it (previously reset every ~15 s once the watchdog was functional).
+- **`REBOOT` reset path**: `watchdog_hal_reset()` disables interrupts and arms a 10 ms timer-mode watchdog reset (`watchdog_reboot(0,0,0)` TRIGGER-only resets did not reset the RP2350 in hardware tests); text `REBOOT` and `CSP CMD_REBOOT` both use it.
+
 ## [0.36.0] — 2026-12-27 — Baseline Audit, ECSS Cycle Completion & Hardware-Verified EPS
 
 ### Added

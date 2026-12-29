@@ -56,14 +56,16 @@ void watchdog_hal_init(uint32_t timeout_ms)
    * Without an active tick the watchdog counter never decrements,
    * making the timeout useless and any freeze unrecoverable.
    *
-   * watchdog_start_tick(0) = tick at full clk_tick rate (~1-2 MHz),
-   * giving the fastest watchdog response for the configured load value.
+   * TICKS_WATCHDOG_CYCLES is the number of clk_ref cycles per tick;
+   * clk_ref is 12 MHz (XOSC), so cycles = 12 gives a 1 MHz watchdog
+   * clock and makes the millisecond load value accurate.  cycles=0
+   * does NOT produce ticks and leaves the watchdog inert.
    * MUST be called BEFORE watchdog_enable() because the watchdog needs
    * the tick to already be running when its ENABLE bit is set.
    *
    * On RP2040 this call is a no-op (the tick always runs on that chip).
    * ────────────────────────────────────────────────────────────────── */
-  watchdog_start_tick(0);
+  watchdog_start_tick(12);
 
   /* Enable the hardware watchdog with pause_on_debug = false.
    *
@@ -103,6 +105,21 @@ bool watchdog_hal_triggered(void)
 void watchdog_hal_clear_triggered(void)
 {
   s_triggered_result = false;
+}
+
+void watchdog_hal_reset(void)
+{
+  /* Arm a short (10 ms) watchdog reset in timer mode.
+   * TRIGGER-bit-only resets (watchdog_reboot(0,0,0)) did not reset the
+   * RP2350 in hardware tests, so use the same timer mechanism the bootrom
+   * itself uses for reboots.  Interrupts are disabled first so no task or
+   * ISR can feed/refresh the watchdog between arming and expiry. */
+  __asm volatile("cpsid i" ::: "memory");
+  watchdog_reboot(0u, 0u, 10u);
+  for (;;)
+  {
+    __asm volatile("nop");
+  }
 }
 
 #endif /* PICO_BUILD */
