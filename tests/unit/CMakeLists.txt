@@ -801,6 +801,20 @@ if(NOT PICO_BUILD)
     )
     add_test(NAME key_store_test COMMAND test_key_store)
 
+    # Issue #95: Secure Link v1 envelope/crypto/replay unit tests.
+    add_executable(test_secure_link
+        test_secure_link.c
+        ../../src/core/secure_link.c
+        ../../src/core/key_store.c
+        ../../src/core/key_store_backend_host.c
+        ../../src/lib/sl1_crypto.c
+        ../../src/lib/crc32.c
+    )
+    target_include_directories(test_secure_link PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    )
+    add_test(NAME secure_link_test COMMAND test_secure_link)
+
     # Issue #71: portable UART1 RX demux (KISS frames vs text lines).
     add_executable(test_uart_rx_demux
         test_uart_rx_demux.c

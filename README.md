@@ -72,8 +72,11 @@ pending bench validation):
   enforced in `fmm_request_transition()` (`FMM_ERR_SAFE_DWELL`); no automatic
   exit.
 - Radio baseline: UART1 text commands plus CSP/KISS receive on the same HC-12
-  link (single RX owner demultiplexes KISS frames and text lines; CSP public
-  commands are reachable on port 20, privileged commands require SL1 in #95).
+  link (single RX owner demultiplexes KISS frames and text lines). With SL1
+  provisioned, telemetry and command responses are encrypted/authenticated
+  over CSP/KISS (port 10/20), commands require the SL1 envelope and legacy
+  text is ignored; unprovisioned units fall back to legacy text + raw frames
+  for bench bring-up.
 
 ## Known limitations / pending work
 
@@ -86,11 +89,13 @@ pending bench validation):
   to the internal flash reserved region (top 16 KB) and replayed on boot
   (SYS-F-304; host-tested with backend mocks, target flash validation
   pending). The `LOG [n]` text command dumps recent records over UART1.
-- **CSP/KISS receive is enabled on the Pico target** through a single UART1 RX
-  task that demultiplexes KISS frames (to libcsp's KISS interface, CSP command
-  port 20) and legacy ASCII text lines (queued to `CommandTask`). Telemetry
-  from Pico is still a raw binary frame (`0xAA 0x55`), not CSP; CSP command
-  authentication arrives with Secure Link v1 (#95).
+- **CSP/KISS and Secure Link v1 (SL1) on the Pico target**: a single UART1 RX
+  task demultiplexes KISS frames (to libcsp, CSP command port 20) and legacy
+  ASCII text lines. When provisioned (`key_store` PSK + boot_id), SL1 uses
+  HKDF-SHA-256 + ChaCha20-Poly1305 envelopes for telemetry (port 10),
+  command responses and uplink commands with persistent replay state; without
+  provisioning the legacy raw `0xAA 0x55` telemetry + text command bench path
+  remains active (fail closed for SL1).
 - **SRAM usage is high**: `.bss ≈ 429 KB` plus 128 KB FreeRTOS heap on a
   520 KB device; two 128 KB static payload image buffers are the main
   contributors (payload/camera descoped from current baseline).
@@ -266,10 +271,10 @@ Expected outputs:
    - `MODE=0..5` — request flight mode
    - `REBOOT` — restart
 
-> **Note:** CSP/KISS receive is enabled on the Pico target on the same UART1 /
-> HC-12 link (single RX task demultiplexes KISS and text). Legacy text commands
-> and raw `0xAA 0x55` telemetry remain the working baseline; CSP privileged
-> commands require SL1 authentication (#95). See `BASELINE_STATUS.md`.
+> **Note:** CSP/KISS RX is enabled on the Pico target on the same UART1/HC-12
+> link. With SL1 provisioned (`scripts/provision.py`), telemetry and commands
+> are encrypted/authenticated (see `docs/protocol/SECURE_LINK_V1.md`); without
+> provisioning the legacy text + raw `0xAA 0x55` bench path remains.
 
 ---
 

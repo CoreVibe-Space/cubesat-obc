@@ -116,6 +116,13 @@ typedef struct __attribute__((packed))
 
 void vCommandTask(void *pvParameters);
 
+/**
+ * @brief Command rate limiter (max 10 accepted commands per 1 s window).
+ *        Exposed for host unit tests; vCommandTask calls it for SL1 commands.
+ */
+bool command_rate_limit_allow(uint32_t now_ms);
+void command_rate_limit_reset(void);
+
 #include <csp/csp.h>
 
 /**

@@ -29,7 +29,7 @@ It is **not yet a flight-validated baseline**. The main gaps are:
   persisted via `flash_backend` to the internal flash reserved region
   (0x103FC000–0x103FFFFF) and replayed on boot; on-target flash validation
   is pending (host tests use backend mocks).
-- CSP/KISS receive is enabled on the Pico target: one UART1 RX task demuxes KISS frames (libcsp, CSP command port 20) from legacy ASCII text lines; text commands remain supported and telemetry is still the raw `0xAA 0x55` frame.
+- CSP/KISS receive is enabled on the Pico target: one UART1 RX task demuxes KISS frames (libcsp, CSP command port 20) from legacy ASCII text lines. Secure Link v1 (SL1) is implemented: when provisioned with a `key_store` PSK, telemetry/commands are encrypted+authenticated (HKDF-SHA-256 + ChaCha20-Poly1305, boot_id/seq replay state, persistent command state); without provisioning the legacy text + raw `0xAA 0x55` bench path is used (fail closed for SL1).
 - Several hardware/scope items are descoped for the current baseline (see §4).
 - The existing ECSS/documents set is extensive but not aligned with the code.
 
@@ -112,7 +112,7 @@ actuator/SAFE electrical outputs were implemented on 2026-12-28 (merged into
 | Reaction wheels | **Kept** (with MTQ); drivers confirmed |
 | Magnetorquers | **Kept** |
 | Pin expander | **Not used** (no MCP23017) |
-| RF interface | UART1 text commands + CSP/KISS RX on the same HC-12 link (single RX task demux; privileged CSP commands require SL1 #95) |
+| RF interface | UART1 HC-12: CSP/KISS + SL1 when provisioned, legacy text/raw bench fallback when not |
 | Battery | 1S LiPo 3.0–4.2 V |
 | Divider | R1=100 kΩ 1%, R2=100 kΩ 1%, C=100 nF (installed measurements 99.4/99.5 kΩ); formula `Vbatt_mV = adc_raw × 3300 / 4095 × 2` |
 | Actuator drivers | 3× TB6612FNG (RW), 3× DRV8833 (MTQ) |
@@ -181,7 +181,7 @@ actuator/SAFE electrical outputs were implemented on 2026-12-28 (merged into
 | Sensor drivers (I2C/SPI) | Implemented; host stubs; some hardware observed |
 | GW GPS/UART0 | Implemented; valid fix observed |
 | Telemetry (binary Pico / CSP host) | Implemented; 1 Hz observed |
-| Commands (UART1 text + CSP port 20) | Implemented; text path works; CSP/KISS RX enabled on target (demuxed with text; public CSP commands, privileged require SL1 #95) |
+| Commands (UART1 text + CSP port 20) | Implemented; SL1 authenticated commands when provisioned; legacy text path only while unprovisioned |
 | W25Q64 storage | Code exists; hardware write/read not yet verified |
 | Bootloader dual-slot/golden/OTA | Code + host tests; not flashed/validated in audit |
 | POST | Code; 8/10 observed |
@@ -193,7 +193,7 @@ actuator/SAFE electrical outputs were implemented on 2026-12-28 (merged into
 | External watchdog TPS3431 | Not installed; descoped |
 
 **Known critical risks:** see audit §8 (R-01 actuator outputs implemented but bench-unvalidated, R-02 SRAM
-usage ~429 KB BSS + 128 KB heap, R-03 logger initialised, Class-A flash persistence implemented (target validation pending), R-04 CSP RX enabled via demux (SL1 auth pending #95), R-05 SD/FatFs conflict, R-06 stale documents, R-07 dirty submodules,
+usage ~429 KB BSS + 128 KB heap, R-03 logger initialised, Class-A flash persistence implemented (target validation pending), R-04 CSP/KISS RX + SL1 implemented (HW validation pending), R-05 SD/FatFs conflict, R-06 stale documents, R-07 dirty submodules,
 R-10 command validation/auth, R-11 pin conflicts, R-12 stale main/no tags).
 
 ---

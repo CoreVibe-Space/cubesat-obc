@@ -9,13 +9,13 @@
 
 | Source | Transport | Trust level | Status |
 | --- | --- | --- | --- |
-| CSP command port 20 | CSP/KISS over UART1/HC-12 | **Untrusted** until Secure Link v1 (SL1) verifies the envelope | Validated + gated now; SL1 integration in #95 |
-| UART1 ASCII text commands | HC-12 | **Legacy bench/dev**, unauthenticated | Allowed in current bench baseline; must be disabled in flight builds when SL1 replaces it (#95) |
+| CSP command port 20 | CSP/KISS over UART1/HC-12 | **Untrusted** until Secure Link v1 (SL1) verifies the envelope | SL1 envelope required (#95): HMAC/AEAD, key_id, replay state; plaintext CSP commands rejected when SL1 ready |
+| UART1 ASCII text commands | HC-12 | **Legacy bench/dev**, unauthenticated | Active only while SL1 is not provisioned; firmware ignores text commands once `secure_link_is_ready()` (#95) |
 
 The legacy text command path exists only for bench bring-up and is not an
-authenticated interface. Flight builds must expose only the SL1-protected CSP
-command path; an unauthenticated text or CSP command must never trigger a
-privileged action in flight.
+authenticated interface. Firmware ignores UART1 text commands once SL1 is
+ready (provisioned keys), and rejects any plaintext CSP command; only the
+SL1-protected CSP command path is accepted on a provisioned (flight) unit.
 
 ## CSP command access classes
 

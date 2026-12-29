@@ -86,3 +86,6 @@ bool key_store_host_stage_sector(uint32_t flash_addr, const uint8_t *sector)
 }
 
 #endif /* PICO_BUILD */
+
+/* Avoid -Wpedantic empty translation unit on the inactive target. */
+typedef char key_store_backend_dummy_t;

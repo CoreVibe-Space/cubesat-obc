@@ -2406,6 +2406,30 @@ void test_command_fw_upload_start_invalid_slot(void)
   printf("test_command_fw_upload_start_invalid_slot PASS\n");
 }
 
+
+/* ---- S2 (#95): command rate limiter ---- */
+void test_command_rate_limit(void)
+{
+  command_rate_limit_reset();
+  for (uint32_t i = 0; i < 10u; i++)
+  {
+    assert(command_rate_limit_allow(1000u) == true);
+  }
+  assert(command_rate_limit_allow(1000u) == false);
+  /* Next window after 1000 ms resets the budget */
+  for (uint32_t i = 0; i < 10u; i++)
+  {
+    assert(command_rate_limit_allow(2000u) == true);
+  }
+  assert(command_rate_limit_allow(2000u) == false);
+  /* Different timestamp within same window still limited */
+  assert(command_rate_limit_allow(2500u) == false);
+  /* Advancing to 3000 ms starts a new window */
+  assert(command_rate_limit_allow(3000u) == true);
+  command_rate_limit_reset();
+  printf("test_command_rate_limit PASS\n");
+}
+
 int main()
 {
   printf("Running Command Task tests...\n");

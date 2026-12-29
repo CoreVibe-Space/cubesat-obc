@@ -1,6 +1,6 @@
 # Secure Link v1 (SL1) — OBC ↔ Ground Station over UART1 / HC-12
 
-**Status:** Draft S0 (contract for implementation; not implemented yet)
+**Status:** Implemented in OBC firmware (S2 #95); GS implementation tracked in CoreVibe-Space/cubesat-project#32
 **Applies to:** OBC (RP2350 firmware) and ground station (cubesat-project) over
 UART1 / HC-12, carried inside CSP/KISS packets.
 **Related:** [docs/security/SECURITY_MVP_V1.md](../security/SECURITY_MVP_V1.md),
@@ -102,8 +102,10 @@ csp_payload = header (16) || ciphertext (N) || tag (16)
   as defined by the existing CSP structures; future payload changes must add
   their own version/length fields inside the plaintext.
 - Maximum plaintext per message: **telemetry ≤ 96 bytes** (current packet is
-  64 bytes), **command/response ≤ 256 bytes**. Larger transfers (firmware
-  upload chunks) must be split or raise this limit in a new version.
+  64 bytes), **command/response ≤ 224 bytes** (CSP_BUFFER_SIZE 256 minus the
+  32-byte envelope overhead). Firmware upload chunks over SL1 carry at most
+  219 data bytes (`seq` 4 bytes + 1-byte cmd_id), or the CSP buffer size must
+  be raised in a new version.
 - Encryption:
 
 ```
