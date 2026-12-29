@@ -15,6 +15,8 @@
 
 - [`security/SECURITY_MVP_V1.md`](security/SECURITY_MVP_V1.md) — Security MVP
   scope, threat model, decisions and cross-project plan.
+- [`security/COMMAND_TRUST_MODEL.md`](security/COMMAND_TRUST_MODEL.md) —
+  command access classes, payload validation rules and OTA trust decision.
 - [`protocol/SECURE_LINK_V1.md`](protocol/SECURE_LINK_V1.md) — Secure Link v1
   wire contract (ChaCha20-Poly1305 + HKDF-SHA-256 over CSP/KISS).
 - [`protocol/test-vectors/secure_link_v1.json`](protocol/test-vectors/secure_link_v1.json)

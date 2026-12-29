@@ -379,9 +379,10 @@ void test_run_text_command(const char *cmd);
 
 // Mock xTaskGetHandle
 #undef xTaskGetHandle
+static const char *last_task_handle_name = NULL;
 TaskHandle_t xTaskGetHandle(const char *pcName)
 {
-  (void)pcName;
+  last_task_handle_name = pcName;
   return (TaskHandle_t)0x1234; /* dummy handle */
 }
 
@@ -514,7 +515,7 @@ void test_command_reboot()
   cmd->cmd_id = CMD_REBOOT;
   pkt->length = 1;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent == NULL);
   assert(last_freed == 1);                   // Freeed explicitly
@@ -565,7 +566,7 @@ void test_command_set_mode()
   cmd->payload[0] = FM_PAYLOAD;
   pkt->length = 1 + 1;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_requested_mode == FM_PAYLOAD);
   assert(last_freed == 1);
@@ -584,7 +585,7 @@ void test_cmd_set_mode_not_allowed()
   cmd->payload[0] = FM_PAYLOAD;
   pkt->length = 1 + 1;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   /* CSP handler ignores the FMM result, but last_requested_mode must be set */
   assert(last_requested_mode == FM_PAYLOAD);
@@ -604,7 +605,7 @@ void test_cmd_set_mode_fault_block()
   cmd->payload[0] = FM_DETUMBLE;
   pkt->length = 1 + 1;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_requested_mode == FM_DETUMBLE);
   assert(last_freed == 1);
@@ -623,7 +624,7 @@ void test_cmd_set_mode_failed()
   cmd->payload[0] = FM_SAFE;
   pkt->length = 1 + 1;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_requested_mode == FM_SAFE);
   assert(last_freed == 1);
@@ -640,7 +641,7 @@ void test_command_payload_capture()
   cmd->cmd_id = CMD_PAYLOAD_CAPTURE;
   pkt->length = 1;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_notified_value == PAYLOAD_NOTIFY_CAPTURE_IMAGE);
   assert(last_freed == 1);
@@ -710,7 +711,7 @@ void test_command_sensor_reset()
   cmd->payload[0] = 1; /* valid sensor ID */
   pkt->length = 2;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent != NULL);
   printf("test_command_sensor_reset PASS\n");
@@ -728,7 +729,7 @@ void test_command_gps_reset_stats()
   cmd->cmd_id = CMD_GPS_RESET_STATS;
   pkt->length = 1;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent != NULL);
   printf("test_command_gps_reset_stats PASS\n");
@@ -748,8 +749,10 @@ void test_command_telemetry_req()
 
   process_command_packet(mock_conn, pkt);
 
-  /* Should send a response (csp_send called) */
+  /* Should send a response (csp_send called) and target the real task name */
   assert(last_csp_sent != NULL);
+  assert(last_task_handle_name != NULL);
+  assert(strcmp(last_task_handle_name, "Telemetry") == 0);
   printf("test_command_telemetry_req PASS\n");
 }
 
@@ -766,7 +769,7 @@ void test_command_log_dump()
   cmd->payload[0] = 8;
   pkt->length = 2;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent != NULL);
   printf("test_command_log_dump PASS\n");
@@ -806,7 +809,7 @@ void test_command_csp_deploy()
   cmd->cmd_id = CMD_DEPLOY;
   pkt->length = 1;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_requested_mode == FM_DETUMBLE);
   assert(last_deploy_flag == true);
@@ -905,7 +908,7 @@ void test_command_csp_deploy_fmm_error(void)
   cmd->cmd_id = CMD_DEPLOY;
   pkt->length = 1;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   /* CSP handler always sends a response even when transition fails */
   assert(last_csp_sent != NULL);
@@ -1797,7 +1800,7 @@ void test_command_log_dump_clamp_zero(void)
   cmd->payload[0] = 0;  /* count=0 should clamp to 8 */
   pkt->length = 2;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent != NULL);
   assert(last_response_data[1] == 8);
@@ -1815,7 +1818,7 @@ void test_command_log_dump_clamp_high(void)
   cmd->payload[0] = 20;  /* count=20 > 16 should clamp to 8 */
   pkt->length = 2;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent != NULL);
   assert(last_response_data[1] == 8);
@@ -1833,7 +1836,7 @@ void test_command_log_dump_no_clamp(void)
   cmd->payload[0] = 5;  /* count=5 within [1,16] — kept as-is */
   pkt->length = 2;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent != NULL);
   assert(last_response_data[1] == 5);
@@ -1853,7 +1856,7 @@ void test_command_sensor_reset_invalid(void)
   cmd->payload[0] = 99;  /* invalid sensor_id — result=0 */
   pkt->length = 2;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent != NULL);
   assert(last_response_data[1] == 0);
@@ -1874,7 +1877,7 @@ void test_command_telemetry_dump_no_records(void)
   cmd->cmd_id = CMD_TELEMETRY_DUMP;
   pkt->length = 1;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent != NULL);
   /* telemetry_dump_response_t is 88 bytes — larger than payload[32],
@@ -1901,15 +1904,20 @@ void test_command_fw_upload_start(void)
   csp_command_packet_t *cmd = (csp_command_packet_t *)pkt->data;
   cmd->cmd_id = CMD_FW_UPLOAD_START;
 
-  uint32_t total_size = 1024;
-  uint32_t expected_crc = 0x12345678;
-  memcpy(pkt->data + 1, &total_size, sizeof(total_size));
-  memcpy(pkt->data + 5, &expected_crc, sizeof(expected_crc));
-  pkt->length = 1 + sizeof(uint32_t) * 2;
+  fw_upload_start_req_t req = {
+      .target_slot = BOOT_SLOT_B, .total_size = 1024, .expected_crc = 0x12345678};
+  memcpy(pkt->data + 1, &req, sizeof(req));
+  pkt->length = 1 + sizeof(req);
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent != NULL);
+  assert(last_response_len == 2);
+  assert(last_response_data[1] == 0);
+  fw_upload_status_t st;
+  fw_upload_get_status(&st);
+  assert(st.state == FW_STATE_RECEIVING);
+  assert(st.target_slot == BOOT_SLOT_B);
   printf("test_command_fw_upload_start PASS\n");
 }
 
@@ -1928,13 +1936,13 @@ void test_command_fw_upload_chunk(void)
   cmd->cmd_id = CMD_FW_UPLOAD_CHUNK;
 
   uint32_t seq = 0;
-  memcpy(pkt->data + 1, &seq, sizeof(seq) - 1);
+  memcpy(pkt->data + 1, &seq, sizeof(seq));
   uint8_t chunk_data[64];
   memset(chunk_data, 0xAB, sizeof(chunk_data));
   memcpy(pkt->data + 5, chunk_data, sizeof(chunk_data));
   pkt->length = 1 + 4 + sizeof(chunk_data);
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent != NULL);
   printf("test_command_fw_upload_chunk PASS\n");
@@ -1958,7 +1966,7 @@ void test_command_fw_upload_verify(void)
   cmd->cmd_id = CMD_FW_UPLOAD_VERIFY;
   pkt->length = 1;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent != NULL);
   printf("test_command_fw_upload_verify PASS\n");
@@ -1983,7 +1991,7 @@ void test_command_fw_upload_commit(void)
   cmd->cmd_id = CMD_FW_UPLOAD_COMMIT;
   pkt->length = 1;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent != NULL);
   printf("test_command_fw_upload_commit PASS\n");
@@ -2004,7 +2012,7 @@ void test_command_fw_upload_abort(void)
   cmd->cmd_id = CMD_FW_UPLOAD_ABORT;
   pkt->length = 1;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent != NULL);
   assert(last_response_data[1] == 0);
@@ -2064,10 +2072,11 @@ void test_cmd_setmode_non_numeric(void)
   cmd->payload[0] = 0xFF;  /* invalid mode — not a valid flight_mode_t */
   pkt->length = 2;
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
-  /* FMM receives the byte; handler still calls fmm_request_transition(0xFF) */
-  assert(last_requested_mode == 0xFF);
+  /* Invalid mode is rejected before calling the FMM */
+  assert(last_requested_mode == FM_BOOT);
+  assert(last_csp_sent == NULL);
   assert(last_freed == 1);
   printf("test_cmd_setmode_non_numeric PASS\n");
 }
@@ -2172,7 +2181,7 @@ void test_cmd_telemetry_dump_start_seq(void)
   memcpy(cmd->payload, &start_seq, sizeof(start_seq));
   pkt->length = 1 + sizeof(start_seq);  /* cmd_id + 4-byte start_seq */
 
-  process_command_packet(mock_conn, pkt);
+  process_command_packet_authorized(mock_conn, pkt, true);
 
   assert(last_csp_sent != NULL);
   assert(last_response_len >= sizeof(telemetry_dump_response_t));
@@ -2205,6 +2214,189 @@ void test_cmd_status_fw_states(void)
   /* Upload is in RECEIVING state (just started, no chunks sent) */
   assert(resp->boot_count == 0);  /* no POST record set */
   printf("test_cmd_status_fw_states PASS\n");
+}
+
+
+/* ================================================================ *
+ *  S1 — command length validation and authorization gating          *
+ * ================================================================ */
+
+void test_command_unauthenticated_privileged_rejected(void)
+{
+  csp_conn_t *mock_conn = NULL;
+
+  /* SET_MODE without authentication */
+  reset_mocks();
+  csp_packet_t *pkt = csp_buffer_get(0);
+  csp_command_packet_t *cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_SET_MODE;
+  cmd->payload[0] = FM_PAYLOAD;
+  pkt->length = 2;
+  process_command_packet(mock_conn, pkt);
+  assert(last_requested_mode == FM_BOOT);
+  assert(last_csp_sent == NULL);
+  assert(last_freed == 1);
+
+  /* REBOOT without authentication */
+  reset_mocks();
+  pkt = csp_buffer_get(0);
+  cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_REBOOT;
+  pkt->length = 1;
+  process_command_packet(mock_conn, pkt);
+  assert(last_delay == 0);
+  assert(last_csp_sent == NULL);
+  assert(last_freed == 1);
+
+  /* DEPLOY without authentication */
+  reset_mocks();
+  mock_current_mode = FM_BOOT;
+  pkt = csp_buffer_get(0);
+  cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_DEPLOY;
+  pkt->length = 1;
+  process_command_packet(mock_conn, pkt);
+  assert(last_requested_mode == FM_BOOT);
+  assert(last_deploy_flag == false);
+  assert(last_csp_sent == NULL);
+  assert(last_freed == 1);
+
+  /* FW_UPLOAD_START without authentication */
+  reset_mocks();
+  fw_upload_abort();
+  pkt = csp_buffer_get(0);
+  cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_FW_UPLOAD_START;
+  fw_upload_start_req_t req = {
+      .target_slot = BOOT_SLOT_B, .total_size = 64, .expected_crc = 0x1};
+  memcpy(pkt->data + 1, &req, sizeof(req));
+  pkt->length = 1 + sizeof(req);
+  process_command_packet(mock_conn, pkt);
+  fw_upload_status_t st;
+  fw_upload_get_status(&st);
+  assert(st.state == FW_STATE_IDLE);
+  assert(last_csp_sent == NULL);
+  assert(last_freed == 1);
+
+  printf("test_command_unauthenticated_privileged_rejected PASS\n");
+}
+
+void test_command_malformed_lengths_rejected(void)
+{
+  csp_conn_t *mock_conn = NULL;
+  csp_packet_t *pkt;
+  csp_command_packet_t *cmd;
+
+  /* SET_MODE missing payload byte */
+  reset_mocks();
+  pkt = csp_buffer_get(0);
+  cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_SET_MODE;
+  pkt->length = 1;
+  process_command_packet_authorized(mock_conn, pkt, true);
+  assert(last_requested_mode == FM_BOOT);
+  assert(last_csp_sent == NULL);
+  assert(last_freed == 1);
+
+  /* LOG_DUMP missing count byte */
+  reset_mocks();
+  pkt = csp_buffer_get(0);
+  cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_LOG_DUMP;
+  pkt->length = 1;
+  process_command_packet_authorized(mock_conn, pkt, true);
+  assert(last_csp_sent == NULL);
+  assert(last_freed == 1);
+
+  /* SENSOR_RESET missing sensor id */
+  reset_mocks();
+  pkt = csp_buffer_get(0);
+  cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_SENSOR_RESET;
+  pkt->length = 1;
+  process_command_packet_authorized(mock_conn, pkt, true);
+  assert(last_csp_sent == NULL);
+  assert(last_freed == 1);
+
+  /* GPS_RESET_STATS with unexpected extra byte */
+  reset_mocks();
+  pkt = csp_buffer_get(0);
+  cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_GPS_RESET_STATS;
+  pkt->length = 2;
+  process_command_packet_authorized(mock_conn, pkt, true);
+  assert(last_csp_sent == NULL);
+  assert(last_freed == 1);
+
+  /* FW_UPLOAD_START with the old 8-byte payload (missing target_slot) */
+  reset_mocks();
+  fw_upload_abort();
+  pkt = csp_buffer_get(0);
+  cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_FW_UPLOAD_START;
+  pkt->length = 9;
+  process_command_packet_authorized(mock_conn, pkt, true);
+  fw_upload_status_t st;
+  fw_upload_get_status(&st);
+  assert(st.state == FW_STATE_IDLE);
+  assert(last_csp_sent == NULL);
+  assert(last_freed == 1);
+
+  /* FW_UPLOAD_CHUNK shorter than seq field (old underflow case) */
+  reset_mocks();
+  pkt = csp_buffer_get(0);
+  cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_FW_UPLOAD_CHUNK;
+  pkt->length = 4;
+  process_command_packet_authorized(mock_conn, pkt, true);
+  assert(last_csp_sent == NULL);
+  assert(last_freed == 1);
+
+  /* FW_UPLOAD_CHUNK with seq but no data byte */
+  reset_mocks();
+  pkt = csp_buffer_get(0);
+  cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_FW_UPLOAD_CHUNK;
+  pkt->length = 5;
+  process_command_packet_authorized(mock_conn, pkt, true);
+  assert(last_csp_sent == NULL);
+  assert(last_freed == 1);
+
+  /* TELEMETRY_DUMP with truncated start_seq (2..4 bytes) */
+  reset_mocks();
+  pkt = csp_buffer_get(0);
+  cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_TELEMETRY_DUMP;
+  pkt->length = 3;
+  process_command_packet_authorized(mock_conn, pkt, true);
+  assert(last_csp_sent == NULL);
+  assert(last_freed == 1);
+
+  printf("test_command_malformed_lengths_rejected PASS\n");
+}
+
+void test_command_fw_upload_start_invalid_slot(void)
+{
+  reset_mocks();
+  fw_upload_abort();
+
+  csp_conn_t *mock_conn = NULL;
+  csp_packet_t *pkt = csp_buffer_get(0);
+  csp_command_packet_t *cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_FW_UPLOAD_START;
+  fw_upload_start_req_t req = {
+      .target_slot = 0x99u, .total_size = 64, .expected_crc = 0x1};
+  memcpy(pkt->data + 1, &req, sizeof(req));
+  pkt->length = 1 + sizeof(req);
+
+  process_command_packet_authorized(mock_conn, pkt, true);
+
+  assert(last_csp_sent != NULL);
+  assert(last_response_data[1] != 0);
+  fw_upload_status_t st;
+  fw_upload_get_status(&st);
+  assert(st.state == FW_STATE_IDLE);
+  printf("test_command_fw_upload_start_invalid_slot PASS\n");
 }
 
 int main()
@@ -2256,6 +2448,11 @@ int main()
   test_cmd_reboot();
   test_cmd_telemetry_dump_start_seq();
   test_cmd_status_fw_states();
+
+  /* S1 — command validation and authorization */
+  test_command_unauthenticated_privileged_rejected();
+  test_command_malformed_lengths_rejected();
+  test_command_fw_upload_start_invalid_slot();
 
   /* Text command regression tests (existing) */
   test_text_deploy_from_boot();

@@ -902,11 +902,109 @@ static void uart1_listen(void)
 }
 #endif
 
-void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
+/* ------------------------------------------------------------------ */
+/* CSP command registry: payload bounds and authorization level        */
+/* ------------------------------------------------------------------ */
+
+typedef enum
 {
-  // Check length to ensure we can read cmd_id
-  if (packet->length < 1)
+  CMD_ACCESS_PUBLIC = 0,       /**< Informational/read-only, no auth needed */
+  CMD_ACCESS_AUTHENTICATED = 1 /**< Requires an SL1-authenticated session   */
+} command_access_t;
+
+typedef struct
+{
+  uint8_t cmd_id;
+  const char *name;
+  uint16_t min_len; /**< Minimum packet->length (cmd_id included)        */
+  uint16_t max_len; /**< Maximum packet->length (cmd_id included)        */
+  command_access_t access;
+} command_desc_t;
+
+static const command_desc_t s_csp_commands[] = {
+    {CMD_ECHO, "ECHO", 1, 255, CMD_ACCESS_PUBLIC},
+    {CMD_REBOOT, "REBOOT", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_SET_MODE, "SET_MODE", 2, 2, CMD_ACCESS_AUTHENTICATED},
+    {CMD_PAYLOAD_CAPTURE, "PAYLOAD_CAPTURE", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_GPS_STATUS, "GPS_STATUS", 1, 1, CMD_ACCESS_PUBLIC},
+    {CMD_STATUS, "STATUS", 1, 1, CMD_ACCESS_PUBLIC},
+    {CMD_FAULT_LIST, "FAULT_LIST", 1, 1, CMD_ACCESS_PUBLIC},
+    {CMD_TELEMETRY_REQ, "TELEMETRY_REQ", 1, 1, CMD_ACCESS_PUBLIC},
+    {CMD_LOG_DUMP, "LOG_DUMP", 2, 2, CMD_ACCESS_AUTHENTICATED},
+    {CMD_SENSOR_RESET, "SENSOR_RESET", 2, 2, CMD_ACCESS_AUTHENTICATED},
+    {CMD_GPS_RESET_STATS, "GPS_RESET_STATS", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_TELEMETRY_DUMP, "TELEMETRY_DUMP", 1, 5, CMD_ACCESS_AUTHENTICATED},
+    {CMD_DEPLOY, "DEPLOY", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_FW_UPLOAD_START, "FW_UPLOAD_START", 1 + sizeof(fw_upload_start_req_t),
+     1 + sizeof(fw_upload_start_req_t), CMD_ACCESS_AUTHENTICATED},
+    {CMD_FW_UPLOAD_CHUNK, "FW_UPLOAD_CHUNK", 1 + sizeof(uint32_t) + 1,
+     1 + sizeof(uint32_t) + FW_UPLOAD_CHUNK_SIZE, CMD_ACCESS_AUTHENTICATED},
+    {CMD_FW_UPLOAD_VERIFY, "FW_UPLOAD_VERIFY", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_FW_UPLOAD_COMMIT, "FW_UPLOAD_COMMIT", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_FW_UPLOAD_ABORT, "FW_UPLOAD_ABORT", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_FW_BOOT_INFO, "FW_BOOT_INFO", 1, 1, CMD_ACCESS_PUBLIC},
+};
+
+#define CSP_COMMAND_COUNT (sizeof(s_csp_commands) / sizeof(s_csp_commands[0]))
+
+static const command_desc_t *find_csp_command(uint8_t cmd_id)
+{
+  for (size_t i = 0; i < CSP_COMMAND_COUNT; i++)
   {
+    if (s_csp_commands[i].cmd_id == cmd_id)
+    {
+      return &s_csp_commands[i];
+    }
+  }
+  return NULL;
+}
+
+static bool csp_command_length_valid(const command_desc_t *desc, uint16_t length)
+{
+  if ((length < desc->min_len) || (length > desc->max_len))
+  {
+    return false;
+  }
+  /* TELEMETRY_DUMP takes either no payload (len 1) or exactly a 4-byte
+   * start_seq (len 5); truncated intermediate lengths are rejected. */
+  if (desc->cmd_id == CMD_TELEMETRY_DUMP)
+  {
+    return (length == 1u) || (length == (1u + sizeof(uint32_t)));
+  }
+  return true;
+}
+
+void process_command_packet_authorized(csp_conn_t *conn, csp_packet_t *packet, bool authenticated)
+{
+  if (packet == NULL)
+  {
+    return;
+  }
+  if (packet->length < 1u)
+  {
+    csp_buffer_free(packet);
+    return;
+  }
+
+  const uint8_t cmd_id = packet->data[0];
+  const command_desc_t *desc = find_csp_command(cmd_id);
+  if (desc == NULL)
+  {
+    printf("[command_task] Unknown command id %u. Dropping packet.\n", (unsigned int)cmd_id);
+    csp_buffer_free(packet);
+    return;
+  }
+  if (!csp_command_length_valid(desc, packet->length))
+  {
+    printf("[command_task] Rejected CMD_ID=%u (%s): invalid length %u\n", (unsigned int)cmd_id,
+           desc->name, (unsigned int)packet->length);
+    csp_buffer_free(packet);
+    return;
+  }
+  if ((desc->access == CMD_ACCESS_AUTHENTICATED) && !authenticated)
+  {
+    printf("[command_task] Rejected CMD_ID=%u (%s): authentication required\n",
+           (unsigned int)cmd_id, desc->name);
     csp_buffer_free(packet);
     return;
   }
@@ -936,9 +1034,15 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
 
   case CMD_SET_MODE:
   {
-    flight_mode_t new_mode = (flight_mode_t)cmd->payload[0];
-    printf("[command_task] Executing SET_MODE (mode=%d)\n", new_mode);
-    fmm_request_transition(new_mode);
+    const uint8_t mode = cmd->payload[0];
+    if (mode >= (uint8_t)FM_COUNT)
+    {
+      printf("[command_task] SET_MODE rejected: invalid mode=%u\n", (unsigned int)mode);
+      break;
+    }
+    const flight_mode_t new_mode = (flight_mode_t)mode;
+    printf("[command_task] Executing SET_MODE (mode=%d)\n", (int)new_mode);
+    (void)fmm_request_transition(new_mode);
     break;
   }
 
@@ -1052,7 +1156,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
   case CMD_TELEMETRY_REQ:
   {
     printf("[command_task] Executing TELEMETRY_REQ\n");
-    TaskHandle_t h_tlm = xTaskGetHandle("TelemetryTask");
+    TaskHandle_t h_tlm = xTaskGetHandle("Telemetry");
     if (h_tlm != NULL)
     {
       xTaskNotify(h_tlm, 1, eSetBits);
@@ -1119,9 +1223,9 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
     printf("[command_task] Executing TELEMETRY_DUMP\n");
 
     uint32_t start_seq = 0;
-    if (packet->length >= 5)
+    if (packet->length == (1u + sizeof(uint32_t)))
     {
-      memcpy(&start_seq, cmd->payload, sizeof(start_seq));
+      memcpy(&start_seq, packet->data + 1, sizeof(start_seq));
     }
 
     telemetry_dump_response_t resp = {0};
@@ -1172,13 +1276,11 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
   {
     printf("[command_task] Executing FW_UPLOAD_START\n");
 
-    /* Read request from packet->data (payload[32] too small) */
-    const fw_upload_start_req_t *req = (const fw_upload_start_req_t *)packet->data;
-    uint32_t total_size = req->total_size;
-    uint32_t expected_crc = req->expected_crc;
-    uint8_t target_slot = req->target_slot;
+    /* Payload starts after cmd_id (payload[32] too small for the request). */
+    fw_upload_start_req_t req;
+    memcpy(&req, packet->data + 1, sizeof(req));
 
-    int ret = fw_upload_start(total_size, expected_crc, target_slot);
+    int ret = fw_upload_start(req.total_size, req.expected_crc, req.target_slot);
     packet->length = 2; /* cmd_id + result byte */
     packet->data[1] = (ret == 0) ? 0 : (uint8_t)(-ret);
 
@@ -1189,16 +1291,13 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
 
   case CMD_FW_UPLOAD_CHUNK:
   {
-    /* Chunk data is in packet->data (larger than payload[32]) */
-    const fw_upload_chunk_req_t *chunk = (const fw_upload_chunk_req_t *)packet->data;
-    uint32_t seq = chunk->seq;
-    uint32_t len = packet->length - sizeof(uint32_t) - 1; /* minus seq + cmd_id */
-    if (len > FW_UPLOAD_CHUNK_SIZE)
-    {
-      len = FW_UPLOAD_CHUNK_SIZE;
-    }
+    /* Payload layout: [seq:4][data:1..FW_UPLOAD_CHUNK_SIZE]. Length was
+     * validated by the command registry, so the subtraction cannot underflow. */
+    uint32_t seq = 0;
+    memcpy(&seq, packet->data + 1, sizeof(seq));
+    const uint32_t len = (uint32_t)packet->length - (uint32_t)(1u + sizeof(uint32_t));
 
-    int ret = fw_upload_write_chunk(seq, chunk->data, len);
+    int ret = fw_upload_write_chunk(seq, packet->data + 1 + sizeof(uint32_t), len);
     packet->length = 2;
     packet->data[1] = (ret == 0) ? 0 : (uint8_t)(-ret);
 
@@ -1290,6 +1389,11 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
   {
     csp_buffer_free(packet);
   }
+}
+
+void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
+{
+  process_command_packet_authorized(conn, packet, false);
 }
 
 // Command task: listens for incoming commands on COMMAND_PORT

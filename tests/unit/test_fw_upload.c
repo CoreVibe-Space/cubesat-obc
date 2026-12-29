@@ -356,6 +356,10 @@ void test_fwu_invalid_params(void)
   ret = fw_upload_start(0x100001, 0, BOOT_SLOT_A);
   CHECK(ret == -2, "Oversized total_size returns -2");
 
+  /* Invalid target slot */
+  ret = fw_upload_start(64, 0, 0x99);
+  CHECK(ret == -3, "Invalid target_slot returns -3");
+
   /* After invalid start, state should still be IDLE */
   check_status(0, 0, 0, 0, 0, FW_STATE_IDLE);
 }

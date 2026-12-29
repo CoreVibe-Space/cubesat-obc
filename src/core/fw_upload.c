@@ -106,6 +106,12 @@ int fw_upload_start(uint32_t total_size, uint32_t expected_crc, uint8_t target_s
     return -2;
   }
 
+  if (target_slot != BOOT_SLOT_A && target_slot != BOOT_SLOT_B)
+  {
+    printf("[FW_UPLOAD] ERROR: invalid target_slot=%u\n", (unsigned int)target_slot);
+    return -3;
+  }
+
 #ifdef PICO_BUILD
   /* Erase the W25Q64 staging region (1 MB) */
   /* Use 64 KB block erase for speed */

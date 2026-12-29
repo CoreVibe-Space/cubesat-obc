@@ -81,7 +81,8 @@ extern "C"
    * @param total_size  Expected firmware image size in bytes.
    * @param expected_crc  Expected CRC32 of the complete image.
    * @param target_slot  BOOT_SLOT_A or BOOT_SLOT_B (inactive slot).
-   * @return 0 on success, -1 if already in progress, -2 if invalid args.
+   * @return 0 on success, -1 if already in progress, -2 if invalid args,
+   *         -3 if target_slot is not BOOT_SLOT_A or BOOT_SLOT_B.
    */
   int fw_upload_start(uint32_t total_size, uint32_t expected_crc, uint8_t target_slot);
 
