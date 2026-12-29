@@ -13,7 +13,9 @@
  *   0x10211000 – 0x1030FFFF: Golden img  (956 KB)
  *   0x10310000 – 0x10310FFF: FMM meta    (4 KB)
  *   0x10311000 – 0x10311FFF: Boot log    (4 KB)
- *   0x10312000 – 0x103FFFFF: Reserved     (952 KB)
+ *   0x10312000 – 0x10312FFF: SL1 key provisioning record (4 KB)
+ *   0x10313000 – 0x10313FFF: SL1 boot_id record          (4 KB)
+ *   0x10314000 – 0x103FFFFF: Reserved     (944 KB)
  *
  * Spec ref: Golden Image + Dual Boot SDD, bootloader/spec.md
  */
@@ -83,6 +85,18 @@ extern "C"
 /* Reserved for future use                                             */
 #define INTERNAL_FLASH_RESERVED (BOOT_LOG_BASE + BOOT_LOG_SIZE)
 #define INTERNAL_FLASH_RESERVED_SZ 0x000EE000u /* 952 KB */
+
+/* SL1 key provisioning records — first two sectors of the reserved region.
+ * Written out-of-band (provisioning UF2 for the PSK record, firmware for the
+ * boot_id record); see include/key_store.h and docs/security/PROVISIONING_V1.md.
+ */
+#define KEY_STORE_SECTOR_SIZE 0x00001000u /* 4 KB */
+#define KEY_STORE_PROVISIONING_BASE INTERNAL_FLASH_RESERVED
+#define KEY_STORE_BOOT_ID_BASE (KEY_STORE_PROVISIONING_BASE + KEY_STORE_SECTOR_SIZE)
+
+  _Static_assert(KEY_STORE_PROVISIONING_BASE + (2u * KEY_STORE_SECTOR_SIZE) <=
+                     INTERNAL_FLASH_RESERVED + INTERNAL_FLASH_RESERVED_SZ,
+                 "key_store: provisioning sectors exceed reserved flash area");
 
   /* ------------------------------------------------------------------ */
   /* Image slot metadata structure (per slot)                             */

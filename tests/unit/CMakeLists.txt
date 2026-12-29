@@ -789,6 +789,18 @@ if(NOT PICO_BUILD)
     target_include_directories(test_eps_hal PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
     add_test(NAME eps_hal_test COMMAND test_eps_hal)
 
+    # S1b (#94): SL1 provisioning record and boot_id store.
+    add_executable(test_key_store
+        test_key_store.c
+        ../../src/core/key_store.c
+        ../../src/core/key_store_backend_host.c
+        ../../src/lib/crc32.c
+    )
+    target_include_directories(test_key_store PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    )
+    add_test(NAME key_store_test COMMAND test_key_store)
+
     # PR-coverage gate: Watchdog HAL host stubs — verify all four
     # no-op functions exist and can be called without crash.
     add_executable(test_watchdog_hal_host
