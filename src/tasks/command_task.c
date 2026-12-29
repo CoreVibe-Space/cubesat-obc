@@ -34,6 +34,11 @@
 #include <string.h>
 #include <strings.h>
 
+/* libcsp only routes/binds ports <= CSP_PORT_MAX_BIND (set in the top-level
+ * CMakeLists). SECURE_LINK_V1 fixes the command port at 20; a smaller table
+ * makes csp_bind(20) fail and silently drops every SL1 command. */
+_Static_assert(COMMAND_PORT <= CSP_PORT_MAX_BIND, "CSP_PORT_MAX_BIND must cover COMMAND_PORT (20)");
+
 /*
  * When compiling the unit‑test variant we want command_task.c to call
  * into mock functions defined by the test harness instead of the real
@@ -1450,7 +1455,12 @@ void vCommandTask(void *pvParameters)
 
   // 1. Create socket and bind
   csp_socket_t sock = {0};
-  csp_bind(&sock, COMMAND_PORT);
+  const int bind_res = csp_bind(&sock, COMMAND_PORT);
+  if (bind_res != CSP_ERR_NONE)
+  {
+    printf("[command_task] csp_bind(%d) failed (%d): no CSP commands will be accepted\n",
+           COMMAND_PORT, bind_res);
+  }
 
   // 2. Create backlog queue and listen
   csp_listen(&sock, 5);

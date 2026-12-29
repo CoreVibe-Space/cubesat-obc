@@ -99,6 +99,10 @@ endif()
 
 # Add libcsp (Task 3.1)
 set(CSP_USE_RTABLE ON CACHE BOOL "Use routing table" FORCE)
+# Secure Link v1 uses CSP port 20 for commands/responses; libcsp only allows
+# binding ports <= CSP_PORT_MAX_BIND (default 16), so size the port table for
+# the 6-bit CSP v2 port space (0..63, leaving room for outgoing connections).
+set(CSP_PORT_MAX_BIND 32 CACHE STRING "Max bindable CSP port (SL1 command port 20)" FORCE)
 
 if(PICO_BUILD)
     # Force libcsp to use FreeRTOS port
