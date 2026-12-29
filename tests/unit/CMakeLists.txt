@@ -801,6 +801,16 @@ if(NOT PICO_BUILD)
     )
     add_test(NAME key_store_test COMMAND test_key_store)
 
+    # Issue #71: portable UART1 RX demux (KISS frames vs text lines).
+    add_executable(test_uart_rx_demux
+        test_uart_rx_demux.c
+        ../../src/protocols/uart_rx_demux.c
+    )
+    target_include_directories(test_uart_rx_demux PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    )
+    add_test(NAME uart_rx_demux_test COMMAND test_uart_rx_demux)
+
     # PR-coverage gate: Watchdog HAL host stubs — verify all four
     # no-op functions exist and can be called without crash.
     add_executable(test_watchdog_hal_host

@@ -71,7 +71,9 @@ pending bench validation):
   fault; WDT/POST critical latches require clean `REBOOT`; minimum 5 s dwell
   enforced in `fmm_request_transition()` (`FMM_ERR_SAFE_DWELL`); no automatic
   exit.
-- Radio baseline: UART1 text (CSP/KISS receive out of scope for now).
+- Radio baseline: UART1 text commands plus CSP/KISS receive on the same HC-12
+  link (single RX owner demultiplexes KISS frames and text lines; CSP public
+  commands are reachable on port 20, privileged commands require SL1 in #95).
 
 ## Known limitations / pending work
 
@@ -84,9 +86,11 @@ pending bench validation):
   to the internal flash reserved region (top 16 KB) and replayed on boot
   (SYS-F-304; host-tested with backend mocks, target flash validation
   pending). The `LOG [n]` text command dumps recent records over UART1.
-- **CSP/KISS receive is disabled on the Pico target**; UART1 text commands are
-  the current baseline ground interface. Telemetry from Pico is a raw binary
-  frame (`0xAA 0x55`), not CSP.
+- **CSP/KISS receive is enabled on the Pico target** through a single UART1 RX
+  task that demultiplexes KISS frames (to libcsp's KISS interface, CSP command
+  port 20) and legacy ASCII text lines (queued to `CommandTask`). Telemetry
+  from Pico is still a raw binary frame (`0xAA 0x55`), not CSP; CSP command
+  authentication arrives with Secure Link v1 (#95).
 - **SRAM usage is high**: `.bss ≈ 429 KB` plus 128 KB FreeRTOS heap on a
   520 KB device; two 128 KB static payload image buffers are the main
   contributors (payload/camera descoped from current baseline).
@@ -262,8 +266,10 @@ Expected outputs:
    - `MODE=0..5` — request flight mode
    - `REBOOT` — restart
 
-> **Note:** CSP/KISS receive is currently disabled on the Pico target; UART1
-> text is the working baseline interface. See `BASELINE_STATUS.md`.
+> **Note:** CSP/KISS receive is enabled on the Pico target on the same UART1 /
+> HC-12 link (single RX task demultiplexes KISS and text). Legacy text commands
+> and raw `0xAA 0x55` telemetry remain the working baseline; CSP privileged
+> commands require SL1 authentication (#95). See `BASELINE_STATUS.md`.
 
 ---
 

@@ -12,6 +12,7 @@ add_library(core_lib
     key_store.c
     key_store_backend_host.c
     key_store_backend_pico.c
+    ../protocols/uart_rx_demux.c
 )
 
 target_include_directories(core_lib PRIVATE

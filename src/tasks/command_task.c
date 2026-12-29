@@ -59,6 +59,7 @@
   #include "hardware/watchdog.h"
   #include "pico/stdlib.h"
   #include "pico_pins.h"
+  #include "uart_rx_demux.h"
 #endif
 
 /* ================================================================ *
@@ -874,33 +875,7 @@ static void cmd_deploy(const char *cmd)
   }
 }
 
-/* ── UART listener (unchanged) ────────────────────────────────── */
-
-static void uart1_listen(void)
-{
-  static char buffer[64];
-  static int pos = 0;
-
-  while (uart_is_readable(uart1))
-  {
-    char c = uart_getc(uart1);
-
-    if (c == '\r' || c == '\n')
-    {
-      if (pos > 0)
-      {
-        buffer[pos] = '\0';
-        process_text_command(buffer);
-        pos = 0;
-      }
-    }
-    else if (c != '\0' && pos < (int)(sizeof(buffer) - 1))
-    {
-      buffer[pos++] = c;
-    }
-  }
-}
-#endif
+#endif /* PICO_BUILD */
 
 /* ------------------------------------------------------------------ */
 /* CSP command registry: payload bounds and authorization level        */
@@ -1414,8 +1389,13 @@ void vCommandTask(void *pvParameters)
   while (1)
   {
 #ifdef PICO_BUILD
-    // Check for text commands on UART1 (HC-12)
-    uart1_listen();
+    /* Drain complete text lines queued by the single UART1 RX task (KISS
+     * frames are demultiplexed separately to libcsp). */
+    char text_line[UART_RX_DEMUX_LINE_MAX];
+    while (uart1_text_pop(text_line, sizeof(text_line)))
+    {
+      process_text_command(text_line);
+    }
 #endif
 
     // 3. Accept a connection

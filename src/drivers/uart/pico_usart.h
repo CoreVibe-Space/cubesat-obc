@@ -7,6 +7,7 @@
  */
 
 #ifdef PICO_BUILD
+  #include <stdbool.h>
   #include <stddef.h>
 
 /**
@@ -30,6 +31,18 @@ void uart1_release_lock(void);
  * @brief Write to UART1 WITHOUT acquiring lock (use within uart1_acquire_lock/uart1_release_lock)
  */
 void uart1_write_unsafe(const char *str);
+
+/**
+ * @brief Pop one complete text command line received on UART1.
+ *
+ * Lines are demultiplexed from KISS/CSP frames by the single UART1 RX task
+ * (see uart_rx_demux.h) and queued for CommandTask. Non-blocking.
+ *
+ * @param out      Destination buffer (NUL-terminated on success).
+ * @param out_len  Destination size in bytes (must be > 0).
+ * @return true if a line was copied, false when the queue is empty.
+ */
+bool uart1_text_pop(char *out, size_t out_len);
 
 #endif  // PICO_BUILD
 

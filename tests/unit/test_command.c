@@ -212,6 +212,13 @@ void test_clear_uart_output(void)
 void uart1_acquire_lock(void) {}
 void uart1_release_lock(void) {}
 
+bool uart1_text_pop(char *out, size_t out_len)
+{
+  (void)out;
+  (void)out_len;
+  return false;
+}
+
 void uart1_write_unsafe(const char *str)
 {
   /* Also capture to the output buffer for STATUS (which uses write_unsafe) */
