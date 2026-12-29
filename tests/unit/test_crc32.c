@@ -22,6 +22,21 @@
 
 static int g_failures = 0;
 
+/* Deterministic xorshift32 PRNG.  Replaces srand()/rand(), which Coverity
+ * flags as risky functions (CID 1663937); the generator is fully
+ * deterministic so the consistency test stays reproducible. */
+static uint32_t s_rng_state = 42u;
+
+static uint32_t test_rand(void)
+{
+  uint32_t x = s_rng_state;
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  s_rng_state = x;
+  return x;
+}
+
 #define CHECK(cond, msg)                                            \
   do {                                                              \
     if (!(cond)) {                                                  \
@@ -146,15 +161,15 @@ void test_crc32_consistency(void)
 {
   printf("[%s]\n", __func__);
 
-  srand(42);  /* Deterministic seed — coverity[risky_function] */
+  s_rng_state = 42u;  /* Deterministic seed */
 
   for (int trial = 0; trial < 100; trial++)
   {
-    size_t len = (size_t)(rand() % 1024) + 1;
+    size_t len = (size_t)(test_rand() % 1024u) + 1u;
     uint8_t *buf = (uint8_t *)malloc(len);
     assert(buf != NULL);
     for (size_t i = 0; i < len; i++) {
-      buf[i] = (uint8_t)(rand() & 0xFF);
+      buf[i] = (uint8_t)(test_rand() & 0xFFu);
     }
 
     /* Reference: crc32_compute */
@@ -170,7 +185,7 @@ void test_crc32_consistency(void)
     crc = crc32_init();
     size_t offset = 0;
     while (offset < len) {
-      size_t chunk = (size_t)(rand() % 64) + 1;
+      size_t chunk = (size_t)(test_rand() % 64u) + 1u;
       if (chunk > len - offset) chunk = len - offset;
       crc = crc32_update(crc, buf + offset, chunk);
       offset += chunk;

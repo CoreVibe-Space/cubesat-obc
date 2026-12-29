@@ -201,8 +201,8 @@ static void reset_all(void)
 /** Helper to transition to any mode by following allowed paths */
 static void force_to_nominal(void)
 {
-  fmm_request_transition(FM_DETUMBLE);
-  fmm_request_transition(FM_NOMINAL);
+  CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_OK, "BOOT->DETUMBLE must succeed");
+  CHECK(fmm_request_transition(FM_NOMINAL) == FMM_OK, "DETUMBLE->NOMINAL must succeed");
 }
 
 /* ========================================================================
@@ -219,13 +219,13 @@ static void test_rail_follows_mode(void)
   CHECK(fmm_get_mode() == FM_NOMINAL, "T-PLD-INT-01: Transitioned to NOMINAL");
   CHECK(!payload_manager_get_status().rail_enabled, "T-PLD-INT-01: Rail OFF in NOMINAL");
 
-  fmm_request_transition(FM_PAYLOAD);
+  CHECK(fmm_request_transition(FM_PAYLOAD) == FMM_OK, "NOMINAL->PAYLOAD must succeed");
   vPayloadTask_Step();
   CHECK(fmm_get_mode() == FM_PAYLOAD, "T-PLD-INT-01: Transitioned to PAYLOAD");
   CHECK(payload_manager_get_status().rail_enabled, "T-PLD-INT-01: Rail ON in PAYLOAD");
   CHECK(g_rm3100_init_called, "T-PLD-INT-01: Devices init when rail enabled");
 
-  fmm_request_transition(FM_NOMINAL);
+  CHECK(fmm_request_transition(FM_NOMINAL) == FMM_OK, "PAYLOAD->NOMINAL must succeed");
   vPayloadTask_Step();
   CHECK(fmm_get_mode() == FM_NOMINAL, "T-PLD-INT-01: Back to NOMINAL");
   CHECK(!payload_manager_get_status().rail_enabled, "T-PLD-INT-01: Rail OFF when leaving PAYLOAD");
@@ -240,7 +240,7 @@ static void test_capture_image(void)
 {
   reset_all();
   force_to_nominal();
-  fmm_request_transition(FM_PAYLOAD);
+  CHECK(fmm_request_transition(FM_PAYLOAD) == FMM_OK, "NOMINAL->PAYLOAD must succeed");
   vPayloadTask_Step(); /* Enable rail */
 
   CHECK(payload_manager_get_status().rail_enabled, "T-PLD-INT-02 pre: Rail must be ON");
@@ -263,7 +263,7 @@ static void test_periodic_logging(void)
 {
   reset_all();
   force_to_nominal();
-  fmm_request_transition(FM_PAYLOAD);
+  CHECK(fmm_request_transition(FM_PAYLOAD) == FMM_OK, "NOMINAL->PAYLOAD must succeed");
 
   /* Step 0: will trigger 1Hz logging because counter % 10 == 0 */
   vPayloadTask_Step();
@@ -294,7 +294,7 @@ static void test_image_count_increments(void)
 {
   reset_all();
   force_to_nominal();
-  fmm_request_transition(FM_PAYLOAD);
+  CHECK(fmm_request_transition(FM_PAYLOAD) == FMM_OK, "NOMINAL->PAYLOAD must succeed");
   vPayloadTask_Step(); /* Enable rail */
 
   CHECK(payload_manager_get_status().rail_enabled, "T-PLD-INT-04 pre: Rail must be ON");

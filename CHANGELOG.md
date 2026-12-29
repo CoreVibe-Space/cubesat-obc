@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Coverity Scan findings (14)**: `deploy_monitor_step()` now checks the mode-timeout `fmm_request_transition()` result and logs a warning on failure (CID 1696489); test suites replace `rand()`/`srand()` with a deterministic xorshift32 PRNG (CID 1663934/1663937), check previously ignored `fmm_request_transition()`, `actuator_output_init()`, `chmod()` and `system()` return values (CID 1696491–1696497, 1663936), compare pin-map constants through volatile locals (CID 1696490), and initialise the `attitude_dynamics_init()` test stub and rate-clamp test state (CID 1664025/1664026).
+
 ## [0.37.0] — 2026-12-29 — Option A Actuators, SAFE Dwell, Logger Persistence & REBOOT Fix
 
 ### Added

@@ -21,12 +21,17 @@
 
 static int g_failures = 0;
 
+/* Coverity CID 1696490: the pin macros are compile-time constants, so a direct
+ * comparison is folded into a constant expression (CONSTANT_EXPRESSION_RESULT).
+ * Reading both operands through volatile locals keeps the guard a runtime test. */
 #define CHECK_EQ(label, got, want)                                                                 \
   do                                                                                               \
   {                                                                                                \
-    if ((int)(got) != (int)(want))                                                                 \
+    volatile int _got = (int)(got);                                                                \
+    volatile int _want = (int)(want);                                                              \
+    if (_got != _want)                                                                             \
     {                                                                                              \
-      printf("  FAIL %s: got %d, want %d\n", (label), (int)(got), (int)(want));                    \
+      printf("  FAIL %s: got %d, want %d\n", (label), (int)_got, (int)_want);                      \
       g_failures++;                                                                                \
     }                                                                                              \
   } while (0)

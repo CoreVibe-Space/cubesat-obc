@@ -182,7 +182,9 @@ static int test_finite_values(void)
 /* ------------------------------------------------------------------ */
 static int test_rate_clamp_positive(void)
 {
-  attitude_dyn_t dyn;
+  /* Coverity CID 1664025: zero-init so the state is defined regardless of
+   * how attitude_dynamics_init() is resolved across the test binaries. */
+  attitude_dyn_t dyn = {0};
   attitude_dynamics_init(&dyn);
 
   /* Apply 100 N·m around x-axis — far above normal, ensures clamping. */
@@ -208,7 +210,9 @@ static int test_rate_clamp_positive(void)
 /* ------------------------------------------------------------------ */
 static int test_rate_clamp_negative(void)
 {
-  attitude_dyn_t dyn;
+  /* Coverity CID 1664026: zero-init so the state is defined regardless of
+   * how attitude_dynamics_init() is resolved across the test binaries. */
+  attitude_dyn_t dyn = {0};
   attitude_dynamics_init(&dyn);
 
   /* Apply -100 N·m around x-axis. */

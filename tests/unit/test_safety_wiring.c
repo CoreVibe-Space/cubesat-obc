@@ -164,7 +164,7 @@ static void bring_up_nominal(void)
   s_fault_level = FAULT_LEVEL_NONE;
   data_layer_init();
   flight_mode_manager_init();
-  actuator_output_init();
+  CHECK(actuator_output_init() == 0, "actuator_output_init must succeed");
   reset_mocks();
 
   CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_OK, "BOOT->DETUMBLE");
@@ -210,7 +210,7 @@ static void test_non_safe_transition(void)
   s_fault_level = FAULT_LEVEL_NONE;
   data_layer_init();
   flight_mode_manager_init();
-  actuator_output_init();
+  CHECK(actuator_output_init() == 0, "actuator_output_init must succeed");
   reset_mocks();
 
   CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_OK, "BOOT->DETUMBLE");

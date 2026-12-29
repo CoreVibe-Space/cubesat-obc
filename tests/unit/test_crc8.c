@@ -99,6 +99,21 @@ static uint8_t crc8_wrong_msb(const uint8_t *data, uint16_t len)
 
 static int g_failures = 0;
 
+/* Deterministic xorshift32 PRNG.  Replaces srand()/rand(), which Coverity
+ * flags as risky functions (CID 1663934); the generator is fully
+ * deterministic so the stress test stays reproducible. */
+static uint32_t s_rng_state = 42u;
+
+static uint32_t test_rand(void)
+{
+  uint32_t x = s_rng_state;
+  x ^= x << 13;
+  x ^= x >> 17;
+  x ^= x << 5;
+  s_rng_state = x;
+  return x;
+}
+
 #define CHECK(cond, msg)                                            \
   do {                                                              \
     if (!(cond)) {                                                  \
@@ -236,14 +251,14 @@ void test_crc8_consistency_stress(void)
 {
   printf("[%s]\n", __func__);
 
-  srand(42);  /* Deterministic seed — coverity[risky_function] */
+  s_rng_state = 42u;  /* Deterministic seed */
 
   for (int trial = 0; trial < 100; trial++)
   {
-    uint16_t len = (rand() % 128) + 1;
+    uint16_t len = (uint16_t)((test_rand() % 128u) + 1u);
     uint8_t buf[128];
     for (uint16_t i = 0; i < len; i++)
-      buf[i] = rand() & 0xFF;
+      buf[i] = (uint8_t)(test_rand() & 0xFFu);
 
     uint8_t obc_crc = crc8_obc(buf, len);
     uint8_t gs_crc  = crc8_gs(buf, len);

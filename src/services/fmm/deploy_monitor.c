@@ -158,7 +158,11 @@ void deploy_monitor_step(void)
       if (elapsed >= s_timeouts[i].timeout_ms)
       {
         /* fmm_request_transition() will emit LOG_EVT_MODE_CHANGE internally */
-        fmm_request_transition(s_timeouts[i].fallback);
+        if (fmm_request_transition(s_timeouts[i].fallback) != FMM_OK)
+        {
+          printf("[deploy_monitor] WARNING: timeout transition failed (mode %u -> %u)\n",
+                 (unsigned)s_timeouts[i].mode, (unsigned)s_timeouts[i].fallback);
+        }
 
         /* FMM-SPEC-083: clear deploy_in_progress when timing out to SAFE */
         if (s_timeouts[i].fallback == FM_SAFE)
