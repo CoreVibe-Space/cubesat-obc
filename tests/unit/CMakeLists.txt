@@ -778,7 +778,8 @@ if(NOT PICO_BUILD)
     add_test(NAME diskio_test COMMAND test_diskio)
 
     # PR-coverage gate: EPS HAL host fallback — eps_hal_read() returns
-    # fixed values (7.6 V, 0.5 A, 25 °C) on host.  The test compiles
+    # fixed values (4.2 V, 0 A, 25 °C) on host; the ADC0 conversion and
+    # selection helpers are portable and tested here too.  The test compiles
     # eps_hal.c directly so the real function is tested; it does NOT
     # link eps_lib (which contains a weak eps_hal_read in eps_monitor.c).
     add_executable(test_eps_hal

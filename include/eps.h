@@ -131,6 +131,39 @@ extern "C"
    */
   void eps_monitor_tick(void);
 
+  /* ------------------------------------------------------------------ */
+  /* EPS HAL conversion helpers                                          */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * @brief Convert a raw ADC0 sample to the battery-side voltage (V).
+   *
+   * Applies the 12-bit ADC scaling (3.3 V / 4095) and the validated
+   * 100 kOhm / 100 kOhm divider factor (2.08, calibrated 2026-12-29).
+   *
+   * @param raw  Raw 12-bit ADC0 sample (0–4095).
+   * @return Battery-side voltage in volts (unclamped formula result).
+   */
+  float eps_adc_raw_to_cell_voltage(uint16_t raw);
+
+  /**
+   * @brief Select the reported battery voltage from ADC0 and INA219 readings.
+   *
+   * A converted ADC0 reading inside the 1S LiPo window (2.5–4.35 V) is used
+   * as the cell voltage.  Outside that window the INA219 system-bus voltage
+   * (when positive) is used as fallback; otherwise the function reports
+   * failure and leaves the out-of-range conversion in @p battery_v.
+   *
+   * When @p battery_v is NULL the cell reading is not applied; the return
+   * value then reflects only the availability of the INA219 bus voltage.
+   *
+   * @param adc_raw     Raw 12-bit ADC0 sample.
+   * @param bus_mv      INA219 0x40 bus voltage in mV (<= 0 when unavailable).
+   * @param battery_v   Output: selected battery voltage (V), or NULL to skip.
+   * @return true when a usable voltage reading is available.
+   */
+  bool eps_select_battery_voltage(uint16_t adc_raw, int16_t bus_mv, float *battery_v);
+
   /**
    * @brief Hardware abstraction: read raw EPS telemetry.
    *

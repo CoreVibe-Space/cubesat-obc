@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **EPS ADC0 conversion helpers and host coverage**: `eps_adc_raw_to_cell_voltage()` and `eps_select_battery_voltage()` (`include/eps.h`, `src/drivers/eps_hal.c`) are now portable and exercised by `test_eps_hal` (conversion formula endpoints and nominal points, 1S window edges 2.5–4.35 V, INA219 fallback and ADC-failure path).
+
+### Fixed
+- **EPS ADC0 divider factor recalibrated to 2.08** (`src/drivers/eps_hal.c`): measured at rest (USB powered, charger off) with VBATT+ 3.96 V, divider feed (R1 top) 3.95 V, 3V3 3.33 V and ADC raw 2360, the ADC reads ~3.7 % low (1.902 V at 3.3 V vs 1.975 V node); factor 2.08 reports ≈3960 mV. Earlier 2.12/2.033 factors came from charging-state or non-simultaneous readings; README/BASELINE_STATUS and host tests updated.
+- **Host `TEST_ASSERT_FLOAT_WITHIN` was a no-op** (`include/host/unity.h`); float assertions now execute, and `test_eps_hal` expectations were corrected from the stale 7.6 V / 0.5 A host-stub values to the current 4.2 V / 0 A fallback.
+
 ## [0.37.1] — 2026-12-29 — Coverity Static-Analysis Fixes
 
 ### Fixed

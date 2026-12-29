@@ -86,7 +86,7 @@ changelog/release notes remain historical and untagged.
 | Actuators | Not yet wired/implemented; PWM/DIR mapping approved (see §4) |
 | SAFE MODE | Logic host-tested; electrical behavior not yet implemented/verified |
 | Post-boot | `GPSHELP` is not a command (prefix match maps it to `GPS`); `POWER_TEST`/`SOLAR_TEST` output observed as above |
-| Battery ADC0 (2026-12-27) | `eps_hal.c` reads ADC0/GPIO26 (divider factor recalibrated to **2.12**: `V_batt=2.84 V` DMM, `V_GPIO26=1.34 V`) inside the 2.5–4.35 V window, else falls back to INA219 0x40 |
+| Battery ADC0 (2026-12-29) | `eps_hal.c` reads ADC0/GPIO26 with divider factor recalibrated to **2.08**, measured at rest (USB powered, charger off): VBATT+ 3.96 V, divider feed (R1 top) 3.95 V, divider node 1.88 V on a ~1 MΩ DMM (≈1.975 V unloaded), 3V3 rail 3.33 V, ADC raw 2360 (1.902 V at 3.3 V) → ADC reads ~3.7 % low, absorbed by the factor. Previous 2.12 / 2.033 factors were derived from charging-state or non-simultaneous readings. Reading inside the 2.5–4.35 V window is used, else falls back to INA219 0x40 |
 | Battery telemetry (2026-12-27) | Charged 1S cell: `battery_mv` 3956..3965 mV (`vbat 3.96 V`), `obc_battery_soc` 76 %, bus 4824 mV (separate INA219), `mode=3 NOMINAL`. Low cell (2.9 V) correctly reported EMERGENCY/SAFE |
 | `POWER_TEST` / `SOLAR_TEST` (2026-12-27) | `[CMD] POWER: V=4816 mV, I=154 mA, P=741 mW`; `[CMD] SOLAR: V=4340 mV, I=1 mA, P=2 mW` (GS sketch keeps `[CMD]` prefix) |
 | GPS (2026-12-27) | Fix cached (`gps_valid=1`, sats 4..12, alt 24.8 m) but NEO-7M stream stops after boot (`[gps_task] GPS no data timeout`); `GPSSTATS` rx=154, chksum_err=11, fix_valid=17 — live NMEA wiring/antenna pending |
@@ -187,7 +187,7 @@ actuator/SAFE electrical outputs were implemented on 2026-12-28 (merged into
 | Bootloader dual-slot/golden/OTA | Code + host tests; not flashed/validated in audit |
 | POST | Code; 8/10 observed |
 | Actuators (RW/MTQ PWM/DIR) | Option A pin map + `actuator_output` layer wired from `attitude_control_task` (mode gating, SAFE outputs); bench/HW-017 validation pending |
-| Battery ADC0 read | Implemented in `eps_hal.c` (factor 2.12, 2.5–4.35 V window, INA219 fallback, `adc_init()` on first tick); validated on charged 1S cell 3.96 V / 76 % SoC |
+| Battery ADC0 read | Implemented in `eps_hal.c` (factor 2.08, 2.5–4.35 V window, INA219 fallback, `adc_init()` on first tick); host-tested conversion/selection helpers; calibrated 2026-12-29 at rest against DMM cell 3.96 V / divider feed 3.95 V / raw 2360 |
 | Event logger | Single implementation (`services/log/logger.c`), initialised in `vStartupTask`; SAFE_ENTRY/MODE_CHANGE/POST/SYSTEM_BOOT events recorded; Class-A events flushed to internal-flash log region (top 16 KB, 4 round-robin sectors) and recovered on boot; host-tested, on-target flash validation pending |
 | Payload/camera/radiation/RM3100 | Descoped from current baseline; legacy code remains but payload task is not started on target |
 | SD/FatFs storage | Placeholder/in conflict with W25Q64 CS; not usable |
@@ -247,8 +247,8 @@ The hardware verification plan covers HW-001..HW-018 and requires reproducible
 evidence per test (configuration, instruments, conditions, results, logs and
 conclusion). Current summary: HW-003/HW-005 pending direct sunlight; HW-006
 voltage validated, current pending ammeter; HW-007 hardware divider validated,
-ADC firmware implemented and calibrated (factor 2.12; validated 3.96 V / 76 %
-SoC on 2026-12-27); HW-009 partial GPS fix (NEO-7M stream stops after boot);
+ADC firmware implemented and calibrated (factor 2.08; DMM cell 3.96 V at rest
+on 2026-12-29); HW-009 partial GPS fix (NEO-7M stream stops after boot);
 HW-015/HW-016 pending firmware/bench; HW-017 policy approved, firmware actuator outputs implemented
 (2026-12-28, bench validation pending); HW-018 pending instrumentation.
 
@@ -262,10 +262,11 @@ HW-015/HW-016 pending firmware/bench; HW-017 policy approved, firmware actuator 
    `src/actuators/actuator_output.c`, `pin_hal.c`, mode gating in
    `attitude_control_task.c`, SAFE wiring in FMM); bench validation (HW-017)
    pending. Follow-ups: 5 s SAFE dwell / exit gating.
-2. ADC0 battery read is implemented (`eps_hal.c`: `V_batt = V_ADC × 2.12` when
+2. ADC0 battery read is implemented (`eps_hal.c`: `V_batt = V_ADC × 2.08` when
    inside the 2.5–4.35 V 1S window, else INA219 fallback; `adc_init()` on the
-   first EPS tick) and validated 2026-12-27; recalibrate the factor with a
-   simultaneous DMM reading if the divider changes.
+   first EPS tick) and calibrated 2026-12-29 at rest; calibrate the factor
+   against a DMM reading at the cell with the battery at rest (charger off)
+   and check the divider feed (R1 top), not the ~1 MΩ-loaded divider node.
 3. ~~Initialise one logger implementation and resolve duplicate logger code.~~
    **Implemented 2026-12-28**: canonical
    `services/log/logger.c` initialised in `vStartupTask`, duplicate

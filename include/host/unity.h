@@ -26,7 +26,13 @@ extern void tearDown(void);
     fprintf(stderr, "ASSERT FALSE FAIL at %s:%d\n", __FILE__, __LINE__);                           \
     exit(1);                                                                                       \
   }
-#define TEST_ASSERT_FLOAT_WITHIN(d, e, a)
+#define TEST_ASSERT_FLOAT_WITHIN(delta, expected, actual)                                          \
+  if (!(((actual) >= ((expected) - (delta))) && ((actual) <= ((expected) + (delta)))))             \
+  {                                                                                                \
+    fprintf(stderr, "ASSERT FLOAT WITHIN FAIL: expected %g +/- %g, got %g at %s:%d\n",             \
+            (double)(expected), (double)(delta), (double)(actual), __FILE__, __LINE__);            \
+    exit(1);                                                                                       \
+  }
 #define TEST_ASSERT_GREATER_THAN(threshold, actual)                                                \
   if (!((actual) > (threshold)))                                                                   \
   {                                                                                                \
