@@ -74,6 +74,7 @@ SoftwareSerial HC12(HC12RxdPin, HC12TxdPin);
 
 #define MODE_NORMAL 0
 #define MODE_AT     1
+#define MODE_BRIDGE 2
 byte currentMode = MODE_NORMAL;
 
 /* Frame reception state machine */
@@ -372,11 +373,28 @@ void setup()
   Serial.println(" Commands: HELP|AT|STATUS|REBOOT|ECHO|CAPTURE|MODE=<0-5|name>|DEPLOY|DEPLOYCLEAR|GPS|GPSSTATS|RESETGPS|RESETGPS COLD");
   Serial.println("           FAULTS|LOG|I2CSCAN|BH1750_TEST|RTC_TEST|POWER_TEST|SOLAR_TEST|SHT31_TEST|SETTIME");
   Serial.println("           MAG-CAL-START|MAG-CAL-STOP|MAG-CAL-STATUS|IMU-CAL-START|IMU-CAL-STOP|IMU-CAL-STATUS|IMU-CAL-SAVE|IMU-CAL-LOAD");
+  Serial.println("           BRIDGE (raw Serial<->HC-12 KISS/CSP passthrough; reset to exit)");
   Serial.println(" Binary telemetry auto-detected from OBC.");
 }
 
 void loop()
 {
+  /* ---- BRIDGE mode: raw Serial <-> HC-12 byte passthrough ----------
+   * Used by the Secure Link v1 ground station (KISS/CSP/SL1 handled on
+   * the host PC). No framing, parsing, echo or text translation here. */
+  if (currentMode == MODE_BRIDGE)
+  {
+    while (Serial.available())
+    {
+      HC12.write((uint8_t)Serial.read());
+    }
+    while (HC12.available())
+    {
+      Serial.write((uint8_t)HC12.read());
+    }
+    return;
+  }
+
   /* Abandon a partial binary frame once the line goes quiet.  A reset or
    * byte loss mid-frame must not leave the state machine stuck waiting for
    * the remaining bytes across later frames. */
@@ -416,6 +434,10 @@ void loop()
       if (comando == "AT")
       {
         enterAtMode();
+      }
+      else if (comando == "BRIDGE")
+      {
+        enterBridgeMode();
       }
       else
       {
@@ -475,6 +497,17 @@ void enterAtMode()
   digitalWrite(HC12SetPin, LOW);
   currentMode = MODE_AT;
   delay(100);
+}
+
+/* ================================================================
+ * BRIDGE mode: raw byte passthrough between USB serial and HC-12.
+ * The host runs KISS/CSP/Secure Link v1. Reset/power-cycle to exit.
+ * ================================================================ */
+void enterBridgeMode()
+{
+  Serial.println("BRIDGE OK (raw Serial<->HC-12; reset to exit)");
+  Serial.flush();
+  currentMode = MODE_BRIDGE;
 }
 
 /* ================================================================
