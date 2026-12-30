@@ -14,6 +14,7 @@
 #include "radiation_driver.h"
 
 #include "pico_pins.h"
+#include "pico_pins_legacy.h" /* descoped radiation pins (Option A reassigned) */
 
 #include <string.h>
 

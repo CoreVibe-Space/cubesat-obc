@@ -6,11 +6,25 @@
 #include "fault_ids.h"
 #include "fault_manager.h"
 #include "flight_mode.h"
+#include "logger.h"
 #include "task.h"
 #include "watchdog_hal.h"
 #include "wcet_profiler.h"
 
 #include <stdio.h>
+
+/* Task-context forced SAFE entry: fmm_force_safe() itself stays ISR-safe and
+ * silent, so the SAFE_ENTRY event is emitted here when the mode actually
+ * changes to FM_SAFE. */
+void vHealthMonitorTask_ForceSafe(void)
+{
+  bool was_safe = (fmm_get_mode() == FM_SAFE);
+  fmm_force_safe();
+  if (!was_safe)
+  {
+    log_event(LOG_EVT_SAFE_ENTRY, LOG_CLASS_CRITICAL, NULL, 0);
+  }
+}
 
 // Core logic for health monitoring (independent of FreeRTOS task loop)
 void vHealthMonitorTask_Step(void)
@@ -60,6 +74,10 @@ void vHealthMonitorTask(void *pvParameters)
   printf("[health_monitor_task] Started\n");
   fflush(stdout);
 
+  /* Feed once immediately on task start so the watchdog does not count
+   * the whole subsystem startup time against the first 5 s interval. */
+  watchdog_hal_feed();
+
   while (1)
   {
     uint32_t ulNotifiedValue = 0;
@@ -82,7 +100,7 @@ void vHealthMonitorTask(void *pvParameters)
       if (ulNotifiedValue & HM_NOTIFY_FAULT_CRITICAL)
       {
         printf("[health_monitor_task] CRITICAL FAULT NOTIFICATION received\n");
-        fmm_force_safe();
+        vHealthMonitorTask_ForceSafe();
       }
     }
 
@@ -102,7 +120,7 @@ void vHealthMonitorTask(void *pvParameters)
     if (fault_get_highest_level() >= FAULT_LEVEL_CRITICAL)
     {
       printf("[health_monitor_task] CRITICAL fault detected in safety net — forcing SAFE\n");
-      fmm_force_safe();
+      vHealthMonitorTask_ForceSafe();
     }
   }
 }

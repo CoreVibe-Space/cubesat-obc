@@ -19,6 +19,15 @@
 
 #define PWM_HZ 25000
 
+/** Minimum dwell time in FM_SAFE before a ground-commanded exit is accepted [ms]. */
+#define FMM_SAFE_MIN_DWELL_MS 5000u
+
+/** Maximum continuous reaction-wheel torque per axis [N·m] (SyRS-OBC-001). */
+#define RW_MAX_TORQUE_NM 0.001f
+
+/** Maximum magnetorquer dipole per axis [A·m²] (ADCS-DES-001 §7.6). */
+#define MTQ_MAX_MOMENT_AM2 0.2f
+
 #define DEFAULT_KP 0.5f
 #define DEFAULT_KI 0.01f
 #define DEFAULT_KD 0.1f

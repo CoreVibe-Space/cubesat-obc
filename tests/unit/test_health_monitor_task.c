@@ -3,24 +3,32 @@
  * T-HM-01  test_hm_fault_tick_called     – fault_manager_tick() invoked once per Step
  * T-HM-02  test_hm_eps_tick_called       – eps_monitor_tick() invoked once per Step
  * T-HM-03  test_hm_ticks_scale_with_steps – N Steps → N calls to each tick
- * T-HM-04  test_hm_wdt_triggered_path    – WDT triggered → clear + fault_report(FAULT_WDT_KICK_MISSED)
+ * T-HM-04  test_hm_wdt_triggered_path    – WDT triggered → clear +
+ * fault_report(FAULT_WDT_KICK_MISSED)
  */
+
+#include "config.h"
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include "config.h"
 
-/* ---- Logger stub (flight_mode_manager.c calls log_event) --------------- */
+/* ---- Logger stub (health_monitor_task / FMM call log_event) ------------- */
+#include "flight_mode.h"
 #include "logger.h"
+
+static int s_log_calls = 0;
+static uint16_t s_log_event_id = 0;
+static log_class_t s_log_class = (log_class_t)0;
 
 void log_event(uint16_t event_id, log_class_t log_class, const void *data, uint8_t data_len)
 {
-  (void)event_id;
-  (void)log_class;
   (void)data;
   (void)data_len;
+  s_log_calls++;
+  s_log_event_id = event_id;
+  s_log_class = log_class;
 }
 
 /* ---- FreeRTOS mocks ---------------------------------------------------- */
@@ -98,6 +106,7 @@ void fault_report(uint16_t id, fault_level_t level)
 /* ---- Task-loop mocks ------------------------------------------------- */
 
 static int s_fmm_force_safe_calls = 0;
+static flight_mode_t s_fmm_mode = FM_NOMINAL;
 static fault_level_t s_fault_highest_level = FAULT_LEVEL_NONE;
 static int s_notify_wait_ret = pdFAIL; /* default: no notification */
 static uint32_t s_notify_writeme = 0;
@@ -105,6 +114,12 @@ static uint32_t s_notify_writeme = 0;
 void fmm_force_safe(void)
 {
   s_fmm_force_safe_calls++;
+  s_fmm_mode = FM_SAFE;
+}
+
+flight_mode_t fmm_get_mode(void)
+{
+  return s_fmm_mode;
 }
 
 fault_level_t fault_get_highest_level(void)
@@ -151,9 +166,13 @@ static void reset_all(void)
   s_last_fault_level = 0;
   s_tick = 0;
   s_fmm_force_safe_calls = 0;
+  s_fmm_mode = FM_NOMINAL;
   s_fault_highest_level = FAULT_LEVEL_NONE;
   s_notify_wait_ret = pdFAIL;
   s_notify_writeme = 0;
+  s_log_calls = 0;
+  s_log_event_id = 0;
+  s_log_class = (log_class_t)0;
 }
 
 /* ========================================================================
@@ -318,8 +337,7 @@ static void test_hm_loop_no_notification(void)
     fmm_force_safe();
   }
 
-  CHECK(s_fmm_force_safe_calls == 0,
-        "fmm_force_safe must NOT be called when no CRITICAL fault");
+  CHECK(s_fmm_force_safe_calls == 0, "fmm_force_safe must NOT be called when no CRITICAL fault");
 
   printf("[T-HM-06] test_hm_loop_no_notification: %s\n",
          g_failures == failures_before ? "PASS" : "FAIL");
@@ -350,6 +368,44 @@ static void test_hm_loop_safety_net(void)
          g_failures == failures_before ? "PASS" : "FAIL");
 }
 
+/* ========================================================================
+ * T-HM-08  vHealthMonitorTask_ForceSafe() logs SAFE_ENTRY once
+ * ======================================================================== */
+static void test_hm_force_safe_logs_safe_entry(void)
+{
+  int failures_before = g_failures;
+  reset_all();
+  s_fmm_mode = FM_NOMINAL;
+
+  vHealthMonitorTask_ForceSafe();
+
+  CHECK(s_fmm_force_safe_calls == 1, "fmm_force_safe called once");
+  CHECK(s_log_calls == 1, "log_event called once");
+  CHECK(s_log_event_id == LOG_EVT_SAFE_ENTRY, "event id is LOG_EVT_SAFE_ENTRY");
+  CHECK(s_log_class == LOG_CLASS_CRITICAL, "class is LOG_CLASS_CRITICAL");
+
+  printf("[T-HM-08] test_hm_force_safe_logs_safe_entry: %s\n",
+         g_failures == failures_before ? "PASS" : "FAIL");
+}
+
+/* ========================================================================
+ * T-HM-09  vHealthMonitorTask_ForceSafe() does not log when already SAFE
+ * ======================================================================== */
+static void test_hm_force_safe_no_duplicate_log(void)
+{
+  int failures_before = g_failures;
+  reset_all();
+  s_fmm_mode = FM_SAFE;
+
+  vHealthMonitorTask_ForceSafe();
+
+  CHECK(s_fmm_force_safe_calls == 1, "fmm_force_safe still called once");
+  CHECK(s_log_calls == 0, "no duplicate SAFE_ENTRY log when already SAFE");
+
+  printf("[T-HM-09] test_hm_force_safe_no_duplicate_log: %s\n",
+         g_failures == failures_before ? "PASS" : "FAIL");
+}
+
 /* ======================================================================== */
 int main(void)
 {
@@ -362,6 +418,8 @@ int main(void)
   test_hm_loop_notification_triggers_safe();
   test_hm_loop_no_notification();
   test_hm_loop_safety_net();
+  test_hm_force_safe_logs_safe_entry();
+  test_hm_force_safe_no_duplicate_log();
   printf("======================================\n");
   if (g_failures == 0)
   {

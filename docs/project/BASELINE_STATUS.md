@@ -1,6 +1,6 @@
 # Baseline Status — CubeSat OBC
 
-**Last updated:** 2026-12-27  
+**Last updated:** 2026-12-28  
 **Repository baseline:** branch `dev` plus EPS/GS fixes backported from public `main` (through `9833f60`). Historical audit baseline: `dev` `8e4efd8d4892bcd78c5b27f628d072f51b89d0f7` (2026-07-23).  
 **Basis:** technical audit and hardware verification sessions (2026-12-19 to
 2026-12-22) plus bench verification 2026-12-27 (parent repository
@@ -17,12 +17,18 @@
 The repository contains a substantial FreeRTOS-based OBC prototype with a
 host-testable architecture (Data Layer Abstractions, Flight Mode Manager,
 Fault Manager, EPS monitor, 7-state quaternion EKF, LQR/PID, drivers,
-bootloader/OTA and 72 CTest tests).
+bootloader/OTA and 74 CTest tests).
 
 It is **not yet a flight-validated baseline**. The main gaps are:
 
-- ADCS actuator outputs are not wired to hardware.
-- The event logger is implemented twice but never initialised in firmware.
+- ADCS actuator outputs are implemented in firmware (Option A pin map,
+  `actuator_output` layer, mode gating, SAFE outputs) but not yet validated
+  on the bench.
+- The event logger (`src/services/log/logger.c`) is initialised at startup;
+  the duplicate `src/core/event_logger.c` was removed. Class-A events are
+  persisted via `flash_backend` to the internal flash reserved region
+  (0x103FC000–0x103FFFFF) and replayed on boot; on-target flash validation
+  is pending (host tests use backend mocks).
 - CSP/KISS receive is disabled on the Pico target; UART1 text commands are the
   current ground interface.
 - Several hardware/scope items are descoped for the current baseline (see §4).
@@ -34,11 +40,11 @@ It is **not yet a flight-validated baseline**. The main gaps are:
 
 | Item | State |
 |---|---|
-| Active branch | `dev` (tracking `origin/dev`) |
-| HEAD | `v0.36.0` release commit (2026-12-27) |
-| `main` | updated from `dev` at `v0.36.0` (2026-12-27) |
-| Tags / releases | `v0.36.0` (2026-12-27); first Git tag/release |
-| Documented versions | `CMakeLists.txt` = CHANGELOG = RELEASE_NOTES = 0.36.0 (2026-12-27); ECSS documents still cite 0.29.0 (historical) |
+| Active branch | `dev` (tracking `origin/dev`); RC branch `release/v0.37.0` |
+| HEAD | `dev` at PR #84 merge (`88b7644`, 2026-12-29): Option A actuators, SAFE dwell, logger persistence, `LOG`, RP2350-E19 `REBOOT` fix |
+| `main` | still at `v0.36.0` (2026-12-27); `release/v0.37.0` RC PR pending |
+| Tags / releases | `v0.36.0` (2026-12-27); `v0.37.0` RC prepared (2026-12-29) |
+| Documented versions | `CMakeLists.txt` = CHANGELOG = RELEASE_NOTES = 0.37.0 (2026-12-29); ECSS documents still cite 0.29.0 (historical) |
 | Submodules | `libcsp` (v2.1-72, local modifications), `FreeRTOS-Kernel` (V10.4.0-kernel-only-806), `pico-sdk` (2.2.0, local `hardware/irq.h` change + dirty nested submodules) |
 | Reproducibility | `scripts/apply_patches.sh` covers libcsp only; `pico-sdk/irq.h` change is not captured in `patches/` |
 | Licence | MIT (`LICENSE`) |
@@ -55,7 +61,7 @@ changelog/release notes remain historical and untagged.
 
 | Check | Result | Evidence / limitation |
 |---|---|---|
-| Host build + CTest (clean build outside repo) | **72/72 tests passed** (13.56 s) | Fresh build on 2026-12-19; macOS clang; 138 project warnings (excluding third_party) |
+| Host build + CTest (clean build outside repo) | **72/72 tests passed** (13.56 s); **74/74** after merged logger + actuator changes (2026-12-28) | Fresh build on 2026-12-19; macOS clang; 138 project warnings (excluding third_party); 2026-12-28 removes duplicate `event_logger_test`, adds `test_pin_map`, `test_actuator_output`, `test_safety_wiring` and logger/FMM/health tests |
 | Pico firmware build (`cubesat_obc_pico`) | **Passed** | ARM GNU 15.2.1; `.text=461176`, `.bss=429588`, `.data=9312`, `.noinit=6924` bytes |
 | Bootloader build (`cubesat_obc_bootloader`) | **Passed** | `.text=23268`, `.bss=6212` bytes |
 | Sanitizers (ASan+UBSan) | **72/72 passed** (historical artifact) | `artifacts/test_results/sanitize_tests.txt`; not re-run in audit |
@@ -85,12 +91,15 @@ changelog/release notes remain historical and untagged.
 | `POWER_TEST` / `SOLAR_TEST` (2026-12-27) | `[CMD] POWER: V=4816 mV, I=154 mA, P=741 mW`; `[CMD] SOLAR: V=4340 mV, I=1 mA, P=2 mW` (GS sketch keeps `[CMD]` prefix) |
 | GPS (2026-12-27) | Fix cached (`gps_valid=1`, sats 4..12, alt 24.8 m) but NEO-7M stream stops after boot (`[gps_task] GPS no data timeout`); `GPSSTATS` rx=154, chksum_err=11, fix_valid=17 — live NMEA wiring/antenna pending |
 | GS MCU link (2026-12-27) | Arduino Nano CH340 9600 8N1; 20 ms binary-frame resync timeout after mid-frame resets; full stack parser success 100 % |
+| `REBOOT` / watchdog (2026-12-28) | Hardware-verified on Pico 2W: `REBOOT` drops USB at ~0.5 s and returns at ~1.2 s (bootloader + app), `FAULTS: OK`, telemetry resumes 1 Hz; 35 s stable window with 1 boot, HealthMon tick every 5 s, 13798 telemetry records recovered from W25Q64 |
 
 ---
 
 ## 4. Approved Scope and Design Decisions (2026-12-21/22)
 
-These decisions are **design/scope decisions; implementation is pending**.
+These decisions are **design/scope decisions**. The Option A pin map and the
+actuator/SAFE electrical outputs were implemented on 2026-12-28 (merged into
+`dev`), pending bench validation; remaining gaps are noted per subsection.
 
 ### 4.1 Scope decisions
 
@@ -109,7 +118,7 @@ These decisions are **design/scope decisions; implementation is pending**.
 | Divider | R1=100 kΩ 1%, R2=100 kΩ 1%, C=100 nF (installed measurements 99.4/99.5 kΩ); formula `Vbatt_mV = adc_raw × 3300 / 4095 × 2` |
 | Actuator drivers | 3× TB6612FNG (RW), 3× DRV8833 (MTQ) |
 
-### 4.2 Pin map — Option A (approved, to implement)
+### 4.2 Pin map — Option A (approved, implemented)
 
 | GPIO | Assignment | GPIO | Assignment |
 |---|---|---|---|
@@ -127,6 +136,11 @@ These decisions are **design/scope decisions; implementation is pending**.
 
 - Remove `GPS_PPS` (unused), `ADC_TEMP_PIN` (unused), `RAD_IRQ`, `RAD_SIGNAL_PIN`,
   `MAG_DRDY`, `WATCHDOG_PIN` and camera pins from the active map.
+- **Implemented (2026-12-28):** active map in `config/pico_pins.h`; historical
+  values for descoped drivers only in `config/pico_pins_legacy.h`; actuator
+  output layer in `src/actuators/actuator_output.c` + `pin_hal.c`; mode gating
+  and output commands in `attitude_control_task.c`; `spi_payload_init()` only
+  initialises the W25Q64 flash CS; the legacy payload task is not started.
 - `ACTUATOR_ENABLE` (GPIO13): active high, external pull-down; controls actuator
   5 V load switch and/or driver enables (`STBY`, `nSLEEP`).
 - TB6612 (RW): `AIN1` = PWM (GPIO10/11/12), `AIN2` = DIR (GPIO6/20/21),
@@ -140,7 +154,7 @@ These decisions are **design/scope decisions; implementation is pending**.
 - Entry: existing CRITICAL/POST/EPS/deploy timeout/command triggers.
 - Immediate: `ACTUATOR_ENABLE=0`, PWM=0, all DIR=0; payload/camera inactive
   (out of baseline); mode=SAFE in DLA; update `mode_entry_tick`; log
-  `LOG_EVT_SAFE_ENTRY`/`LOG_EVT_MODE_CHANGE` (requires logger init).
+  `LOG_EVT_SAFE_ENTRY`/`LOG_EVT_MODE_CHANGE` (logger initialised at startup).
 - Active in SAFE: OBC, telemetry/UART1, GPS, I2C housekeeping sensors, W25Q64,
   internal watchdog feed, command processing.
 - Exit: only ground command `MODE=DETUMBLE`/`DEPLOY` with no active CRITICAL
@@ -148,6 +162,15 @@ These decisions are **design/scope decisions; implementation is pending**.
   require clean `REBOOT` (or future explicit clear feature); minimum 5 s dwell;
   no automatic exit. DETUMBLE uses MTQ only; RW enabled in NOMINAL; payload off.
 - Limiters/internal watchdog: keep active; external TPS3431 not installed.
+- **Implementation status (2026-12-28):** `safety_outputs_apply()` runs on
+  every SAFE entry (`fmm_force_safe()` and `fmm_request_transition(FM_SAFE)`)
+  and drives `ACTUATOR_ENABLE=0`, PWM=0 and all DIR=0 (ISR-safe). Mode gating
+  enables the MTQ group only in DETUMBLE and the RW group only in
+  NOMINAL/DIAGNOSTIC (DIAGNOSTIC assumption: PID path commands RW). SAFE-entry
+  logging is implemented (logger initialised at startup). The 5 s minimum SAFE
+  dwell is enforced in `fmm_request_transition()` (`FMM_SAFE_MIN_DWELL_MS`,
+  `FMM_ERR_SAFE_DWELL`) and restarts on every SAFE entry; ground `MODE=`/`DEPLOY`
+  report the dwell refusal. No automatic SAFE exit path exists.
 
 ---
 
@@ -163,15 +186,15 @@ These decisions are **design/scope decisions; implementation is pending**.
 | W25Q64 storage | Code exists; hardware write/read not yet verified |
 | Bootloader dual-slot/golden/OTA | Code + host tests; not flashed/validated in audit |
 | POST | Code; 8/10 observed |
-| Actuators (RW/MTQ PWM/DIR) | HAL code exists but not called from tasks; pending implementation |
+| Actuators (RW/MTQ PWM/DIR) | Option A pin map + `actuator_output` layer wired from `attitude_control_task` (mode gating, SAFE outputs); bench/HW-017 validation pending |
 | Battery ADC0 read | Implemented in `eps_hal.c` (factor 2.12, 2.5–4.35 V window, INA219 fallback, `adc_init()` on first tick); validated on charged 1S cell 3.96 V / 76 % SoC |
-| Event logger | Two implementations; **not initialised** in firmware |
-| Payload/camera/radiation/RM3100 | Descoped from current baseline; legacy code remains |
+| Event logger | Single implementation (`services/log/logger.c`), initialised in `vStartupTask`; SAFE_ENTRY/MODE_CHANGE/POST/SYSTEM_BOOT events recorded; Class-A events flushed to internal-flash log region (top 16 KB, 4 round-robin sectors) and recovered on boot; host-tested, on-target flash validation pending |
+| Payload/camera/radiation/RM3100 | Descoped from current baseline; legacy code remains but payload task is not started on target |
 | SD/FatFs storage | Placeholder/in conflict with W25Q64 CS; not usable |
 | External watchdog TPS3431 | Not installed; descoped |
 
-**Known critical risks:** see audit §8 (R-01 actuators not wired, R-02 SRAM
-usage ~429 KB BSS + 128 KB heap, R-03 logger not initialised, R-04 CSP RX
+**Known critical risks:** see audit §8 (R-01 actuator outputs implemented but bench-unvalidated, R-02 SRAM
+usage ~429 KB BSS + 128 KB heap, R-03 logger initialised, Class-A flash persistence implemented (target validation pending), R-04 CSP RX
 disabled, R-05 SD/FatFs conflict, R-06 stale documents, R-07 dirty submodules,
 R-10 command validation/auth, R-11 pin conflicts, R-12 stale main/no tags).
 
@@ -184,7 +207,7 @@ R-10 command validation/auth, R-11 pin conflicts, R-12 stale main/no tags).
 cmake -S . -B build_host -DPICO_ENABLED=OFF -DCMAKE_BUILD_TYPE=Debug
 cmake --build build_host -j
 ctest --test-dir build_host --output-on-failure
-# Expected: 72/72 tests passed
+# Expected: 74/74 tests passed
 
 # Pico firmware (requires ARM toolchain + PICO_SDK_PATH)
 cmake -S . -B build_pico -G Ninja -DPICO_ENABLED=ON \
@@ -226,20 +249,30 @@ conclusion). Current summary: HW-003/HW-005 pending direct sunlight; HW-006
 voltage validated, current pending ammeter; HW-007 hardware divider validated,
 ADC firmware implemented and calibrated (factor 2.12; validated 3.96 V / 76 %
 SoC on 2026-12-27); HW-009 partial GPS fix (NEO-7M stream stops after boot);
-HW-015/HW-016 pending firmware/bench; HW-017 policy approved, implementation
-pending; HW-018 pending instrumentation.
+HW-015/HW-016 pending firmware/bench; HW-017 policy approved, firmware actuator outputs implemented
+(2026-12-28, bench validation pending); HW-018 pending instrumentation.
 
 ---
 
 ## 9. Immediate Next Steps
 
-1. Implement Option A pin map, actuator PWM/DIR wiring (`pwm_hal`, TB6612/DRV8833),
-   `ACTUATOR_ENABLE` and `safety_outputs_apply()` for SAFE MODE.
+1. ~~Implement Option A pin map, actuator PWM/DIR wiring (`pwm_hal`, TB6612/DRV8833),
+   `ACTUATOR_ENABLE` and `safety_outputs_apply()` for SAFE MODE.~~
+   **Implemented 2026-12-28** (`config/pico_pins.h`,
+   `src/actuators/actuator_output.c`, `pin_hal.c`, mode gating in
+   `attitude_control_task.c`, SAFE wiring in FMM); bench validation (HW-017)
+   pending. Follow-ups: 5 s SAFE dwell / exit gating.
 2. ADC0 battery read is implemented (`eps_hal.c`: `V_batt = V_ADC × 2.12` when
    inside the 2.5–4.35 V 1S window, else INA219 fallback; `adc_init()` on the
    first EPS tick) and validated 2026-12-27; recalibrate the factor with a
    simultaneous DMM reading if the divider changes.
-3. Initialise one logger implementation and resolve duplicate logger code.
+3. ~~Initialise one logger implementation and resolve duplicate logger code.~~
+   **Implemented 2026-12-28**: canonical
+   `services/log/logger.c` initialised in `vStartupTask`, duplicate
+   `core/event_logger.c` removed, task-context `LOG_EVT_SAFE_ENTRY` emitted on
+   SAFE entry; Class-A events persist to internal flash via `flash_backend`
+   and replay on boot (SYS-F-304, host-tested; target validation pending).
+   `LOG [n]` text dump implemented 2026-12-28 (newest-first recent records).
 4. Decide/fix UART1 comms scope (text only vs enable CSP RX), SD/FatFs vs W25Q64 conflict.
 5. Run hardware verification HWs with evidence; update SRS/SDD/ICD/RTM/STR as-built.
 6. Clean repository reproducibility (capture pico-sdk `irq.h` patch/submodule state,

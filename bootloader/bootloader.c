@@ -23,6 +23,7 @@
 #include "spi_flash.h"
 
 #include "pico/stdlib.h"
+#include "pico/runtime_init.h"
 #include "hardware/flash.h"
 #include "hardware/watchdog.h"
 #include "hardware/sync.h"
@@ -89,6 +90,18 @@ static bool create_slot_metadata(uint32_t slot_base, uint32_t meta_addr,
 
 /* ── Boot timing base ── */
 static uint32_t g_boot_start_us;
+
+/* scratch[4] value left by the reset that started this bootloader run.
+ * watchdog_enable() stamps scratch[4] with WATCHDOG_NON_REBOOT_MAGIC, so we
+ * restore it after arming the pre-jump watchdog to let the FSW distinguish
+ * a genuine watchdog timeout from a deliberate watchdog_reboot(). */
+static uint32_t g_scratch4_at_entry = 0;
+
+static void arm_boot_watchdog(void)
+{
+    watchdog_enable(30000, true);
+    watchdog_hw->scratch[4] = g_scratch4_at_entry;
+}
 
 /* ── Boot log write helper ── */
 static void write_boot_log(const boot_meta_t *meta, uint8_t image_used,
@@ -399,14 +412,19 @@ static void cleanup_before_jump(void)
         nvic_hw->icpr[i] = 0xFFFFFFFF;
     }
 
-    /* ── Force-off core 1 via PSM (no FIFO handshake needed) ── */
-    /* We do NOT bring it back — the application's reset handler    */
-    /* will re-init core 1 via multicore_launch_core1 if needed.    */
+    /* ── Ensure PSM FRCE_OFF is completely clear before jumping ──
+     * RP2350-E19 (silicon A2 bootrom): on every boot the bootrom sets
+     * FRCE_OFF.PROC1 (only when secure-boot is enabled) and then asserts
+     * that the whole PSM.FRCE_OFF register equals that value — i.e. it
+     * expects FRCE_OFF == 0 when secure boot is off.  The register is not
+     * cleared by a watchdog/warm reset (only by a power-on reset), so any
+     * force-off bit left set here makes the NEXT reboot hang in the
+     * bootrom's hardening assert (rcp_panic).  Never force core 1 off;
+     * it simply stays in the bootrom holding pen (single-core app). */
     {
-        io_rw_32 *power_off = (io_rw_32 *)(PSM_BASE + PSM_FRCE_OFF_OFFSET);
-        hw_set_bits(power_off, PSM_FRCE_OFF_PROC1_BITS);
-        while (!(*power_off & PSM_FRCE_OFF_PROC1_BITS))
-            tight_loop_contents();
+        io_rw_32 *frce_off = (io_rw_32 *)(PSM_BASE + PSM_FRCE_OFF_OFFSET);
+        *frce_off = 0u;
+        (void)*frce_off;
     }
 
     /* ── Clear PendSV and SysTick exception-pending bits ── */
@@ -482,6 +500,18 @@ static void __attribute__((naked)) jump_to_image(uint32_t slot_base)
 
 void bootloader_main(void)
 {
+    /* A watchdog reset leaves the watchdog running with the previous
+     * timeout; disable it immediately.  Capture scratch[4] first so the
+     * FSW can still distinguish a genuine watchdog timeout from a
+     * deliberate watchdog_reboot(). */
+    g_scratch4_at_entry = watchdog_hw->scratch[4];
+    watchdog_disable();
+
+    /* Configure clocks/ticks from a known state (same setup as the pico-sdk
+     * crt0 runtime_init_clocks): gives time_us_32() a valid 1 MHz timer tick
+     * and makes stdio/UART usable in the bootloader. */
+    runtime_init_clocks();
+
     /* ── Init UART / USB serial for debug output ── */
     stdio_init_all();
 
@@ -549,7 +579,7 @@ void bootloader_main(void)
                 boot_status_write(&bs);
             }
             write_boot_log(&meta, BOOT_LOG_SLOT_A, 1, 0);
-            watchdog_enable(30000, true);
+            arm_boot_watchdog();
             cleanup_before_jump();
             jump_to_image(SLOT_A_BASE);
         }
@@ -593,7 +623,7 @@ void bootloader_main(void)
                 boot_status_write(&bs);
             }
             write_boot_log(&meta, BOOT_LOG_SLOT_B, 1, 0);
-            watchdog_enable(30000, true);
+            arm_boot_watchdog();
             cleanup_before_jump();
             jump_to_image(SLOT_B_BASE);
         }
@@ -638,7 +668,7 @@ void bootloader_main(void)
                 boot_status_write(&bs);
             }
             write_boot_log(&meta, BOOT_LOG_SLOT_A, 0, 0);
-            watchdog_enable(30000, true);
+            arm_boot_watchdog();
             cleanup_before_jump();
             jump_to_image(SLOT_A_BASE);
         }
@@ -658,7 +688,7 @@ void bootloader_main(void)
                 boot_status_write(&bs);
             }
             write_boot_log(&meta, BOOT_LOG_SLOT_B, 0, 0);
-            watchdog_enable(30000, true);
+            arm_boot_watchdog();
             cleanup_before_jump();
             jump_to_image(SLOT_B_BASE);
         }
@@ -682,7 +712,7 @@ void bootloader_main(void)
             boot_status_write(&bs);
         }
         write_boot_log(&meta, BOOT_LOG_SLOT_A, 1, 1);
-        watchdog_enable(30000, true);
+        arm_boot_watchdog();
         cleanup_before_jump();
         jump_to_image(SLOT_A_BASE);
     }

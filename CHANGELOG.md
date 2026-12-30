@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] — 2026-12-29 — Option A Actuators, SAFE Dwell, Logger Persistence & REBOOT Fix
+
+### Added
+- **Actuator output layer (Option A)**: `config/pico_pins.h` now holds the approved Option A pin map (RW PWM/DIR, MTQ PWM/DIR, `ACTUATOR_ENABLE`, SPI flash CS, I2C0, UART0/1, ADC battery/sun); descoped legacy pins moved to `config/pico_pins_legacy.h`.
+- **`actuator_output`** (`src/actuators/actuator_output.c`, `include/actuator_output.h`) + `pin_hal`: TB6612 (RW) / DRV8833 (MTQ) signed command mapping (`c>0` → DIR=0/duty=c; `c<0` → DIR=1/duty=`1-|c|`; clamped, non-finite → safe), `ACTUATOR_ENABLE`, mode gating (DETUMBLE → MTQ only; NOMINAL/DIAGNOSTIC → RW only) and ISR-safe `safety_outputs_apply()` (`ACTUATOR_ENABLE=0`, PWM=0, DIR=0).
+- **SAFE entry wiring**: `fmm_force_safe()` and `fmm_request_transition(FM_SAFE)` call `safety_outputs_apply()` immediately.
+- **Attitude task outputs**: `attitude_control_task` scales dipole by `MTQ_MAX_MOMENT_AM2` (0.2 A·m²) and torque by `RW_MAX_TORQUE_NM` (1 mN·m), zeroing RW when the IMU is invalid.
+- **Event logger initialised at startup**: `vStartupTask` calls `logger_init()` first, so `LOG_EVT_SYSTEM_BOOT`, `LOG_EVT_POST_COMPLETE`, `LOG_EVT_MODE_CHANGE` and `LOG_EVT_SAFE_ENTRY` are recorded.
+- **SAFE entry logging (`LOG_EVT_SAFE_ENTRY`, Class A)**: emitted from task context by `fmm_request_transition(FM_SAFE)`, `vHealthMonitorTask_ForceSafe()` (once per transition, used by the CRITICAL notification and safety-net paths) and the critical-POST path in `obc_main`.
+- **Class-A flash persistence (SYS-F-304)**: `services/log/logger.c` flushes every `LOG_CLASS_CRITICAL` record (40 B) via `flash_backend_flush()` — internal flash top 16 KB (`0x103FC000–0x103FFFFF`), 4 round-robin sectors, also when the RAM ring is full — and `logger_init()` replays valid sectors via `flash_backend_recover()` before `LOG_EVT_SYSTEM_BOOT` (Class-A only, capped at `LOG_RING_CAP-1`). Host stub provides no-op recovery; `flash_backend.c` has static overlap assertions against `internal_flash_layout.h`.
+- **`LOG` text command dump**: `LOG [n]` prints the latest event records from the RAM logger via `log_read_recent()` (newest first, default 8, clamped 1–16) as `[CMD] LOG i/n t=<ms> id=0x… cls=… sub=0x… data=<hex>`; `HELP` documents the syntax.
+- **SAFE minimum dwell**: `fmm_request_transition()` refuses to leave `FM_SAFE` before `FMM_SAFE_MIN_DWELL_MS` (5000 ms) since SAFE entry, returning the new `FMM_ERR_SAFE_DWELL`; the dwell restarts on `fmm_force_safe()` and `fmm_request_transition(FM_SAFE)`. `MODE=` and `DEPLOY` text commands report `SAFE DWELL ACTIVE` / `SAFE dwell active`.
+- **Tests**: `test_pin_map`, `test_actuator_output`, `test_safety_wiring`; dwell boundary/restart/precedence/matrix/command tests; `LOG` empty/format/count/clamp tests; extended `test_fmm`, `test_health_monitor_task` and `test_attitude_control_task` (74/74 CTest passing).
+
+### Removed
+- **Duplicate logger implementation** `src/core/event_logger.c` and `tests/unit/test_event_logger.c`; `src/services/log/logger.c` is the single canonical logger (320-entry ring, Class-A protection, task locks, real tick timestamps). Class-A events are persisted via `flash_backend` (SYS-F-304).
+
+### Changed
+- Startup initialises `actuator_output_init()` (rail off, all outputs safe); the descoped legacy payload task is no longer started and `spi_payload_init()` only initialises the W25Q64 flash CS, avoiding the Option A pin conflicts.
+- `log_lib` links `core_lib` so `logger.c` resolves `flash_backend_flush/recover` in firmware; `flash_backend` comments corrected to the 4 MB internal flash layout.
+- `fmm_force_safe()` comment corrected (it remains ISR-safe and does not log); task-context callers log `LOG_EVT_SAFE_ENTRY`.
+- `fmm_result_t` gains `FMM_ERR_SAFE_DWELL = 4` (additive).
+
+### Documentation
+- **`docs/dev/BOOT_AND_RESET.md`**: complete boot chain (bootrom → bootloader → app), warm-reset/`REBOOT` sequence, watchdog tick/timeout/feed configuration, RP2350-E19 rule (`PSM.FRCE_OFF` must be 0 before reset), boot record layouts (`boot_meta_t`, `boot_log_entry_t`, `boot_status_t`), diagnostic runbook (ground station/CDC/BOOTSEL, metadata dumps, symptom table) and a change checklist; `docs/dev/FLASHING_GUIDE.md`, `docs/dev/MEMORY_MAP.md` and `docs/README.md` updated to match the as-built addresses and flashing flow.
+
+### Fixed
+- **`REBOOT` on RP2350 A2 (RP2350-E19 workaround)**: the bootloader no longer forces core 1 off via `PSM.FRCE_OFF.PROC1` and clears `PSM.FRCE_OFF` before jumping to the app. The A2 bootrom asserts `FRCE_OFF == 0` on every boot, and a leftover force-off bit made every warm reset (watchdog/software) hang before the bootloader ran (recoverable only by a power cycle). `REBOOT` now returns to bootloader + app in ≈1 s (hardware-verified, 2/2).
+- **Bootloader watchdog handling**: disable the watchdog on entry and preserve `scratch[4]` across the pre-jump `watchdog_enable()` so deliberate reboots are not reported as `FAULT_WDT_KICK_MISSED`; the bootloader runs `runtime_init_clocks()` for a valid 1 MHz `time_us_32()` tick.
+- **Hardware watchdog tick**: `watchdog_hal_init()` starts the tick with `watchdog_start_tick(12)` (1 MHz from 12 MHz clk_ref); `cycles=0` produced no ticks and left the watchdog inert. Timeout is 15 s and `HealthMon` feeds once immediately on start.
+- **Watchdog starvation during telemetry storage scan**: `w25q64_read()` uses bulk SPI transfers at 10 MHz (after the ID probe), `telemetry_storage_init()` yields while scanning its records, and `HealthMon` runs at `tskIDLE_PRIORITY + 2` so telemetry/command tasks cannot starve it (previously reset every ~15 s once the watchdog was functional).
+- **`REBOOT` reset path**: `watchdog_hal_reset()` disables interrupts and arms a 10 ms timer-mode watchdog reset (`watchdog_reboot(0,0,0)` TRIGGER-only resets did not reset the RP2350 in hardware tests); text `REBOOT` and `CSP CMD_REBOOT` both use it.
+
 ## [0.36.0] — 2026-12-27 — Baseline Audit, ECSS Cycle Completion & Hardware-Verified EPS
 
 ### Added

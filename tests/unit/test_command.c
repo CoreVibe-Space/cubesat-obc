@@ -8,6 +8,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "payload_task.h"
+#include "../../include/logger.h"
 
 uint32_t mock_tick_count = 1000;
 uint32_t mock_xTaskGetTickCount(void)
@@ -239,6 +240,11 @@ void watchdog_reboot(uint32_t pc, uint32_t sp, uint32_t delay_ms)
   (void)pc; (void)sp; (void)delay_ms;
 }
 
+void watchdog_hal_reset(void)
+{
+  /* mock: REBOOT command reset trigger */
+}
+
 /* uart1 extern — satisfied here since pico_stubs.h declares the type */
 uart_inst_t *const uart1 = NULL;
 
@@ -437,9 +443,28 @@ static bool last_deploy_flag = false;
 void data_layer_set_deploy_in_progress(bool val) { last_deploy_flag = val; }
 bool data_layer_get_deploy_in_progress(void) { return last_deploy_flag; }
 
+/* ---- logger mock (strong override of log_read_recent) ---------------- */
+static log_event_t s_mock_log[16];
+static size_t s_mock_log_count = 0;
+static size_t s_last_log_requested = 0;
+
+size_t log_read_recent(log_event_t *out, size_t count)
+{
+  s_last_log_requested = count;
+  size_t n = (s_mock_log_count < count) ? s_mock_log_count : count;
+  if ((out != NULL) && (n > 0u))
+  {
+    memcpy(out, s_mock_log, n * sizeof(log_event_t));
+  }
+  return n;
+}
+
 void reset_mocks()
 {
   last_freed = 0;
+  s_mock_log_count = 0;
+  s_last_log_requested = 0;
+  memset(s_mock_log, 0, sizeof(s_mock_log));
   last_csp_sent = NULL;
   last_delay = 0;
   last_requested_mode = FM_BOOT;
@@ -1336,6 +1361,32 @@ void test_text_mode_failed(void)
   printf("test_text_mode_failed PASS\n");
 }
 
+void test_text_mode_safe_dwell(void)
+{
+  test_clear_uart_output();
+  reset_mocks();
+  mock_fmm_result = FMM_ERR_SAFE_DWELL;
+
+  test_run_text_command("MODE=DETUMBLE");
+  const char *out = test_get_uart_output();
+  assert(strstr(out, "SAFE DWELL ACTIVE") != NULL);
+  printf("test_text_mode_safe_dwell PASS\n");
+}
+
+void test_text_deploy_safe_dwell(void)
+{
+  test_clear_uart_output();
+  reset_mocks();
+  mock_current_mode = FM_SAFE;
+  mock_fmm_result = FMM_ERR_SAFE_DWELL;
+
+  test_run_text_command("DEPLOY");
+  const char *out = test_get_uart_output();
+  assert(strstr(out, "SAFE dwell active") != NULL);
+  assert(last_deploy_flag == false);
+  printf("test_text_deploy_safe_dwell PASS\n");
+}
+
 /* GPS commands */
 void test_text_gps_with_fix(void)
 {
@@ -1596,11 +1647,82 @@ void test_text_rtc_test(void)
 }
 
 /* Misc commands */
-void test_text_log(void)
+void test_text_log_empty(void)
 {
-  const char *out = run_cmd("LOG");
-  assert(strstr(out, "LOG: dump not implemented") != NULL);
-  printf("test_text_log PASS\n");
+  test_clear_uart_output();
+  reset_mocks();
+
+  test_run_text_command("LOG");
+  const char *out = test_get_uart_output();
+  assert(strstr(out, "LOG: no events") != NULL);
+  assert(s_last_log_requested == 8u);
+  printf("test_text_log_empty PASS\n");
+}
+
+void test_text_log_default_format(void)
+{
+  test_clear_uart_output();
+  reset_mocks();
+  s_mock_log_count = 2u;
+  s_mock_log[0].timestamp_ms = 1234u;
+  s_mock_log[0].event_id = LOG_EVT_MODE_CHANGE;
+  s_mock_log[0].severity = (uint8_t)LOG_CLASS_OPERATIONAL;
+  s_mock_log[0].subsystem = 0x01u;
+  s_mock_log[0].data[0] = 0xDEu;
+  s_mock_log[0].data[1] = 0xADu;
+  s_mock_log[1].timestamp_ms = 5678u;
+  s_mock_log[1].event_id = LOG_EVT_SYSTEM_BOOT;
+  s_mock_log[1].severity = (uint8_t)LOG_CLASS_INFO;
+  s_mock_log[1].subsystem = 0x02u;
+  s_mock_log[1].data[0] = 0xBEu;
+
+  test_run_text_command("LOG");
+  const char *out = test_get_uart_output();
+  assert(s_last_log_requested == 8u);
+  assert(strstr(out, "[CMD] LOG: 2 recent event(s) (newest first)") != NULL);
+  assert(strstr(out,
+                "[CMD] LOG 1/2 t=1234 id=0x0101 cls=1 sub=0x01 data=DEAD000000000000000000000000000000000000000000000000000000000000") != NULL);
+  assert(strstr(out, "[CMD] LOG 2/2 t=5678 id=0x0201 cls=2 sub=0x02 data=BE00") != NULL);
+  printf("test_text_log_default_format PASS\n");
+}
+
+void test_text_log_custom_count(void)
+{
+  test_clear_uart_output();
+  reset_mocks();
+  s_mock_log_count = 1u;
+  s_mock_log[0].event_id = LOG_EVT_SAFE_ENTRY;
+  s_mock_log[0].severity = (uint8_t)LOG_CLASS_CRITICAL;
+
+  test_run_text_command("LOG 3");
+  const char *out = test_get_uart_output();
+  assert(s_last_log_requested == 3u);
+  assert(strstr(out, "id=0x0001 cls=0") != NULL);
+  printf("test_text_log_custom_count PASS\n");
+}
+
+void test_text_log_count_clamps_and_defaults(void)
+{
+  test_clear_uart_output();
+  reset_mocks();
+  test_run_text_command("LOG 99");
+  assert(s_last_log_requested == 16u);
+
+  test_clear_uart_output();
+  reset_mocks();
+  test_run_text_command("LOG 0");
+  assert(s_last_log_requested == 8u);
+
+  test_clear_uart_output();
+  reset_mocks();
+  test_run_text_command("LOG abc");
+  assert(s_last_log_requested == 8u);
+
+  test_clear_uart_output();
+  reset_mocks();
+  test_run_text_command("LOG 2xyz");
+  assert(s_last_log_requested == 8u);
+  printf("test_text_log_count_clamps_and_defaults PASS\n");
 }
 
 void test_text_help(void)
@@ -2174,6 +2296,8 @@ int main()
   test_text_mode_not_allowed();
   test_text_mode_fault_block();
   test_text_mode_failed();
+  test_text_mode_safe_dwell();
+  test_text_deploy_safe_dwell();
 
   test_text_gps_with_fix();
   test_text_gps_no_fix();
@@ -2204,7 +2328,10 @@ int main()
   test_text_sht31_test();
   test_text_rtc_test();
 
-  test_text_log();
+  test_text_log_empty();
+  test_text_log_default_format();
+  test_text_log_custom_count();
+  test_text_log_count_clamps_and_defaults();
   test_text_help();
   test_text_unknown();
   test_text_empty();

@@ -50,7 +50,8 @@ extern "C"
     FMM_OK = 0,              /**< Transition accepted (or already in target) */
     FMM_ERR_INVALID = 1,     /**< Target mode is not a valid mode            */
     FMM_ERR_NOT_ALLOWED = 2, /**< Transition disallowed from current mode    */
-    FMM_ERR_FAULT_BLOCK = 3  /**< Active fault prevents the transition        */
+    FMM_ERR_FAULT_BLOCK = 3, /**< Active fault prevents the transition        */
+    FMM_ERR_SAFE_DWELL = 4   /**< SAFE minimum dwell not yet elapsed          */
   } fmm_result_t;
 
   /* ------------------------------------------------------------------ */
@@ -79,6 +80,11 @@ extern "C"
    * The FMM evaluates the allowed-transition matrix before accepting.
    * Transitions into FM_SAFE are always accepted regardless of current
    * mode (unless the system is already in FM_SAFE).
+   *
+   * Leaving FM_SAFE requires the minimum dwell (FMM_SAFE_MIN_DWELL_MS)
+   * since the last SAFE entry; earlier requests return
+   * @ref FMM_ERR_SAFE_DWELL. Active CRITICAL faults still return
+   * @ref FMM_ERR_FAULT_BLOCK first.
    *
    * @param target  Desired @ref flight_mode_t.
    * @return        @ref fmm_result_t indicating success or reason for refusal.

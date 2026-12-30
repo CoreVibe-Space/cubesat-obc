@@ -65,4 +65,13 @@ bool watchdog_hal_triggered(void);
  */
 void watchdog_hal_clear_triggered(void);
 
+/**
+ * @brief Trigger a software system reset via the watchdog.
+ *
+ * On Pico this arms a short timer-mode watchdog reset (10 ms) with
+ * interrupts disabled so the device reboots through the ROM/bootloader.
+ * On the host stub this is a no-op.
+ */
+void watchdog_hal_reset(void);
+
 #endif /* WATCHDOG_HAL_H */

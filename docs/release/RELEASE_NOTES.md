@@ -1,6 +1,6 @@
 # Release Notes
 
-**Last Updated**: 2026-12-27
+**Last Updated**: 2026-12-29
 
 ---
 
@@ -404,6 +404,35 @@ pinning is gated on HW stability and is tracked for v1.0.0.
 | Host Test Suite | ✅ 72/72 passing, 90.0 % line coverage |
 | ECSS Documentation Cycle | ✅ SRR→FRR closed, waivers W-001/W-002 |
 | CI | ✅ host build/test/static + coverity-scan green |
+
+---
+
+## v0.37.0 — Option A Actuators, SAFE Dwell, Logger Persistence & REBOOT Fix (2026-12-29)
+
+**Status**: 🟡 Release candidate (PR to `main`; tag to be created on merge)
+**Branch**: `release/v0.37.0` (from `dev`, PRs #80–#84)
+
+### Highlights
+- **Option A actuator outputs**: approved pin map (`config/pico_pins.h`), TB6612/DRV8833 signed command mapping, `ACTUATOR_ENABLE`, mode gating (DETUMBLE → MTQ, NOMINAL/DIAGNOSTIC → RW) and ISR-safe `safety_outputs_apply()` on SAFE entry
+- **SAFE mode dwell**: 5 s minimum dwell before leaving SAFE (`FMM_SAFE_MIN_DWELL_MS`, `FMM_ERR_SAFE_DWELL`), reported by `MODE=`/`DEPLOY`
+- **Canonical logger**: single logger implementation, initialised at startup, `LOG [n]` UART dump, Class-A events persisted to the internal-flash log region (4 × 4 KB sectors), replayed on boot
+- **REBOOT fixed on RP2350 A2 (RP2350-E19)**: bootloader clears `PSM.FRCE_OFF` before jumping instead of forcing core 1 off; `REBOOT` returns to bootloader + app in ≈1 s (verified on Pico 2W, 2/2)
+- **Watchdog reliability**: 1 MHz watchdog tick (`watchdog_start_tick(12)`), 15 s timeout, feed at `HealthMon` start + every 5 s (priority +2), `watchdog_hal_reset()` 10 ms timer reset with IRQs masked; bootloader preserves `scratch[4]` so deliberate reboots are not flagged as `FAULT_WDT_KICK_MISSED`
+- **Telemetry storage boot scan**: W25Q64 bulk SPI reads at 10 MHz + periodic `taskYIELD()` so the 1 MB record scan cannot starve `HealthMon`
+- **Documentation**: new `docs/dev/BOOT_AND_RESET.md` (boot chain, warm reset/REBOOT, watchdog config, RP2350-E19 rule, boot records, diagnostics runbook, change checklist); `FLASHING_GUIDE.md`, `MEMORY_MAP.md`, `docs/README.md` updated
+- **Host tests**: 74/74 CTest passing (was 72)
+
+### Components
+| Component | Status |
+|-----------|--------|
+| Option A pin map + actuator output layer | ✅ Implemented + host tests |
+| SAFE entry outputs + 5 s dwell | ✅ Implemented + host tests |
+| Logger init, Class-A flash persistence, `LOG [n]` | ✅ HW-verified on Pico 2W |
+| `REBOOT` (text + CSP) warm reset | ✅ HW-verified: USB drop ≈0.4–0.5 s, return ≈1.1–1.2 s |
+| Watchdog tick/timeout/feed + HealthMon | ✅ HW-verified: 35 s stable, feed every 5 s |
+| Boot / reset / watchdog documentation | ✅ `docs/dev/BOOT_AND_RESET.md` |
+| Host test suite | ✅ 74/74 passing |
+| Pico 2W + bootloader release build / combined UF2 | ✅ Built and flashed |
 
 ---
 

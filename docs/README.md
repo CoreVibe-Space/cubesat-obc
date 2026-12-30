@@ -129,6 +129,7 @@ Status legend: ✅ Exists and usable · ⚠️ Partial / no formal ECSS ID · �
 |---|---|
 | Build Guide (SDK setup, CMake, flashing) | [dev/BUILD_GUIDE.md](dev/BUILD_GUIDE.md) |
 | Flashing Guide (UF2, SWD, picotool) | [dev/FLASHING_GUIDE.md](dev/FLASHING_GUIDE.md) |
+| Boot, Watchdog & Reset Reference | [dev/BOOT_AND_RESET.md](dev/BOOT_AND_RESET.md) |
 | GitHub / Git Workflow Setup | [dev/GITHUB_SETUP.md](dev/GITHUB_SETUP.md) |
 | Internal API / Interface Reference | [dev/INTERFACE_SPEC.md](dev/INTERFACE_SPEC.md) |
 

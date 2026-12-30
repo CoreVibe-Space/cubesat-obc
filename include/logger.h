@@ -3,13 +3,15 @@
  * @brief Persistent Event Logger API.
  *
  * Provides the three-class event logging system described in
- * SPEC-2-PLG v1.16.  Log events are written to a ring buffer in flash
- * (Class C) or to a dedicated critical log region (Class A/B).
+ * SPEC-2-PLG v1.16.  Log events are kept in a 320-entry RAM ring buffer
+ * with Class-A protection.  Class-A (CRITICAL) records are additionally
+ * persisted to the internal-flash log region via flash_backend and
+ * replayed on boot by logger_init().
  *
  * Each @ref log_event_t record is exactly 40 bytes to allow dense
  * packing in 64-byte NOR flash pages.
  *
- * Spec ref: SPEC-2-PLG v1.16, SPEC-2 v2.0 §4.10
+ * Spec ref: SPEC-2-PLG v1.16, SPEC-2 v2.0 §4.10, SYS-F-304
  */
 
 #ifndef LOGGER_H
@@ -74,11 +76,11 @@ extern "C"
   /**
    * @brief Maximum log records held in the in-memory ring buffer.
    *
-   * When the buffer reaches this capacity log_event() automatically
-   * calls flash_backend_flush() and resets the buffer before writing
-   * the new record.
+   * Class-A records are never evicted; Class-B/C records are overwritten
+   * when the ring is full.  Class-A events are also persisted to internal
+   * flash via flash_backend_flush() and recovered on boot.
    */
-#define LOG_RING_CAPACITY 64u
+#define LOG_RING_CAPACITY 320u
 
   /* ------------------------------------------------------------------ */
   /* Logger API                                                          */

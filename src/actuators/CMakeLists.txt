@@ -2,6 +2,8 @@ add_library(actuators_lib
     reaction_wheel.c
     magnetorquer.c
     pwm_hal.c
+    pin_hal.c
+    actuator_output.c
 )
 
 target_include_directories(actuators_lib PRIVATE

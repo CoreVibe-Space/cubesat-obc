@@ -26,6 +26,8 @@
 #include "../../include/flight_mode.h"
 #include "../../include/logger.h"
 
+#include "FreeRTOS.h"
+
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -73,6 +75,13 @@ static void force_mode(flight_mode_t m)
 {
   data_layer_init();
   data_layer_set_flight_mode(m);
+}
+
+/* Age the SAFE entry tick so the minimum dwell has elapsed (test helper).
+ * Host xTaskGetTickCount() is 0, so the subtraction relies on unsigned wrap. */
+static void age_safe_entry_tick(uint32_t ms_ago)
+{
+  data_layer_set_mode_entry_tick((uint32_t)(xTaskGetTickCount() - ms_ago));
 }
 
 /* ------------------------------------------------------------------ */
@@ -129,8 +138,9 @@ static void test_from_safe(void)
   fmm_result_t r;
 
   force_mode(FM_SAFE);
+  age_safe_entry_tick(5000u);
   r = fmm_request_transition(FM_DETUMBLE);
-  CHECK(r == FMM_OK, "SAFE->DETUMBLE must be OK");
+  CHECK(r == FMM_OK, "SAFE->DETUMBLE must be OK after dwell");
 
   force_mode(FM_SAFE);
   r = fmm_request_transition(FM_NOMINAL);
@@ -360,6 +370,7 @@ static void test_fault_block(void)
   /* Non-critical fault must NOT block transitions */
   g_sim_fault_level = FAULT_LEVEL_ERROR;
   force_mode(FM_SAFE);
+  age_safe_entry_tick(5000u);
   r = fmm_request_transition(FM_DETUMBLE);
   CHECK(r == FMM_OK, "ERROR-level fault must NOT block transitions");
 
@@ -399,16 +410,22 @@ static void test_mode_name(void)
  * Overrides the strong symbol in logger.c (which is NOT linked into this
  * test).  Records the last call for inspection by the tests below.
  */
-static uint16_t   g_mock_event_id    = 0;
-static log_class_t g_mock_log_class  = (log_class_t)0;
-static uint8_t    g_mock_payload[32] = {0};
-static uint8_t    g_mock_payload_len = 0;
-static uint32_t   g_mock_call_count  = 0;
+static uint16_t g_mock_event_id = 0;
+static log_class_t g_mock_log_class = (log_class_t)0;
+static uint8_t g_mock_payload[32] = {0};
+static uint8_t g_mock_payload_len = 0;
+static uint32_t g_mock_call_count = 0;
+static uint16_t g_mock_event_ids[8] = {0};
+static uint32_t g_mock_event_ids_len = 0;
 
 void log_event(uint16_t event_id, log_class_t log_class, const void *data, uint8_t data_len)
 {
-  g_mock_event_id    = event_id;
-  g_mock_log_class   = log_class;
+  g_mock_event_id = event_id;
+  g_mock_log_class = log_class;
+  if (g_mock_event_ids_len < 8u)
+  {
+    g_mock_event_ids[g_mock_event_ids_len++] = event_id;
+  }
   g_mock_payload_len = (data_len > 32u) ? 32u : data_len;
   memset(g_mock_payload, 0, sizeof(g_mock_payload));
   if (data != NULL && g_mock_payload_len > 0u)
@@ -420,11 +437,13 @@ void log_event(uint16_t event_id, log_class_t log_class, const void *data, uint8
 
 static void reset_mock(void)
 {
-  g_mock_event_id    = 0;
-  g_mock_log_class   = (log_class_t)0;
+  g_mock_event_id = 0;
+  g_mock_log_class = (log_class_t)0;
   g_mock_payload_len = 0;
   memset(g_mock_payload, 0, sizeof(g_mock_payload));
-  g_mock_call_count  = 0;
+  g_mock_call_count = 0;
+  memset(g_mock_event_ids, 0, sizeof(g_mock_event_ids));
+  g_mock_event_ids_len = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -439,8 +458,7 @@ static void test_log_on_transition(void)
   fmm_result_t r = fmm_request_transition(FM_DETUMBLE);
   CHECK(r == FMM_OK, "BOOT->DETUMBLE must succeed");
   CHECK(g_mock_call_count == 1u, "log_event must be called once");
-  CHECK(g_mock_event_id == LOG_EVT_MODE_CHANGE,
-        "log_event must use LOG_EVT_MODE_CHANGE");
+  CHECK(g_mock_event_id == LOG_EVT_MODE_CHANGE, "log_event must use LOG_EVT_MODE_CHANGE");
 
   printf("test_log_on_transition: OK\n");
 }
@@ -455,8 +473,7 @@ static void test_no_log_on_force_safe(void)
 
   force_mode(FM_NOMINAL);
   fmm_force_safe();
-  CHECK(g_mock_call_count == 0u,
-        "fmm_force_safe() must NOT call log_event");
+  CHECK(g_mock_call_count == 0u, "fmm_force_safe() must NOT call log_event");
 
   printf("test_no_log_on_force_safe: OK\n");
 }
@@ -473,10 +490,8 @@ static void test_log_payload_format(void)
   fmm_request_transition(FM_DETUMBLE);
   CHECK(g_mock_call_count == 1u, "log_event must be called once");
   CHECK(g_mock_payload_len == 2u, "payload must be 2 bytes (old, new)");
-  CHECK(g_mock_payload[0] == (uint8_t)FM_BOOT,
-        "payload[0] must be old mode (FM_BOOT)");
-  CHECK(g_mock_payload[1] == (uint8_t)FM_DETUMBLE,
-        "payload[1] must be new mode (FM_DETUMBLE)");
+  CHECK(g_mock_payload[0] == (uint8_t)FM_BOOT, "payload[0] must be old mode (FM_BOOT)");
+  CHECK(g_mock_payload[1] == (uint8_t)FM_DETUMBLE, "payload[1] must be new mode (FM_DETUMBLE)");
 
   printf("test_log_payload_format: OK\n");
 }
@@ -491,8 +506,7 @@ static void test_no_log_on_same_mode(void)
 
   force_mode(FM_NOMINAL);
   fmm_request_transition(FM_NOMINAL);
-  CHECK(g_mock_call_count == 0u,
-        "same-mode request must NOT call log_event");
+  CHECK(g_mock_call_count == 0u, "same-mode request must NOT call log_event");
 
   printf("test_no_log_on_same_mode: OK\n");
 }
@@ -514,15 +528,127 @@ static void test_mode_entry_tick_updates(void)
   /* On host build xTaskGetTickCount() is stubbed to return 0,
    * so we can only verify the value was written (it will be 0).
    * On real hardware this would be a non-zero tick value. */
-  CHECK(tick_after == tick_before + 0u,
-        "mode_entry_tick must be set after transition");
+  CHECK(tick_after == tick_before + 0u, "mode_entry_tick must be set after transition");
 
   printf("test_mode_entry_tick_updates: OK\n");
+}
+
+
+/* ------------------------------------------------------------------ */
+/* T-DWELL-01: SAFE dwell blocks exit until 5000 ms elapsed            */
+/* ------------------------------------------------------------------ */
+
+static void test_safe_dwell_blocks_until_elapsed(void)
+{
+  force_mode(FM_SAFE);
+
+  fmm_result_t r = fmm_request_transition(FM_DETUMBLE);
+  CHECK(r == FMM_ERR_SAFE_DWELL, "fresh SAFE entry must refuse DETUMBLE (dwell)");
+  CHECK(fmm_get_mode() == FM_SAFE, "mode must stay FM_SAFE while dwell active");
+  CHECK(data_layer_get_flight_mode() == FM_SAFE, "DLA must stay FM_SAFE during dwell");
+
+  age_safe_entry_tick(4999u);
+  r = fmm_request_transition(FM_DETUMBLE);
+  CHECK(r == FMM_ERR_SAFE_DWELL, "4999 ms must still be refused");
+
+  age_safe_entry_tick(5000u);
+  r = fmm_request_transition(FM_DETUMBLE);
+  CHECK(r == FMM_OK, "5000 ms must allow SAFE->DETUMBLE");
+  CHECK(fmm_get_mode() == FM_DETUMBLE, "mode must become FM_DETUMBLE after dwell");
+
+  printf("test_safe_dwell_blocks_until_elapsed: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* T-DWELL-02: dwell restarts on force_safe and on request SAFE        */
+/* ------------------------------------------------------------------ */
+
+static void test_safe_dwell_restarts(void)
+{
+  force_mode(FM_SAFE);
+  age_safe_entry_tick(10000u);
+  CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_OK, "aged SAFE->DETUMBLE allowed");
+
+  fmm_force_safe();
+  CHECK(fmm_get_mode() == FM_SAFE, "force_safe re-enters FM_SAFE");
+  CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_ERR_SAFE_DWELL,
+        "force_safe must restart the dwell timer");
+
+  force_mode(FM_NOMINAL);
+  CHECK(fmm_request_transition(FM_SAFE) == FMM_OK, "NOMINAL->SAFE request");
+  CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_ERR_SAFE_DWELL,
+        "request_transition(FM_SAFE) must restart the dwell timer");
+
+  printf("test_safe_dwell_restarts: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* T-DWELL-03: CRITICAL fault takes precedence over dwell              */
+/* ------------------------------------------------------------------ */
+
+static void test_safe_dwell_fault_precedence(void)
+{
+  g_sim_fault_level = FAULT_LEVEL_CRITICAL;
+
+  force_mode(FM_SAFE);
+  fmm_result_t r = fmm_request_transition(FM_DETUMBLE);
+  CHECK(r == FMM_ERR_FAULT_BLOCK, "CRITICAL fault must win over dwell (fresh)");
+
+  age_safe_entry_tick(6000u);
+  r = fmm_request_transition(FM_DETUMBLE);
+  CHECK(r == FMM_ERR_FAULT_BLOCK, "CRITICAL fault must still block after dwell");
+
+  g_sim_fault_level = FAULT_LEVEL_NONE;
+  CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_OK,
+        "cleared fault + elapsed dwell allows SAFE->DETUMBLE");
+
+  printf("test_safe_dwell_fault_precedence: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* T-DWELL-04: matrix restrictions unchanged after dwell elapsed       */
+/* ------------------------------------------------------------------ */
+
+static void test_safe_dwell_matrix_unchanged(void)
+{
+  force_mode(FM_SAFE);
+  age_safe_entry_tick(6000u);
+
+  CHECK(fmm_request_transition(FM_NOMINAL) == FMM_ERR_NOT_ALLOWED,
+        "SAFE->NOMINAL must stay NOT_ALLOWED after dwell");
+  CHECK(fmm_request_transition(FM_DIAGNOSTIC) == FMM_ERR_NOT_ALLOWED,
+        "SAFE->DIAGNOSTIC must stay NOT_ALLOWED after dwell");
+  CHECK(fmm_request_transition(FM_BOOT) == FMM_ERR_NOT_ALLOWED,
+        "SAFE->BOOT must stay NOT_ALLOWED after dwell");
+  CHECK(fmm_request_transition(FM_PAYLOAD) == FMM_ERR_NOT_ALLOWED,
+        "SAFE->PAYLOAD must stay NOT_ALLOWED after dwell");
+  CHECK(fmm_get_mode() == FM_SAFE, "mode must remain FM_SAFE");
+
+  printf("test_safe_dwell_matrix_unchanged: OK\n");
 }
 
 /* ------------------------------------------------------------------ */
 /* Entry point                                                         */
 /* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+/* Test 16: transition to FM_SAFE logs SAFE_ENTRY then MODE_CHANGE     */
+/* ------------------------------------------------------------------ */
+
+static void test_log_safe_entry_on_transition_to_safe(void)
+{
+  reset_mock();
+
+  force_mode(FM_NOMINAL);
+  fmm_result_t r = fmm_request_transition(FM_SAFE);
+  CHECK(r == FMM_OK, "NOMINAL->SAFE must succeed");
+  CHECK(g_mock_call_count == 2u, "SAFE entry must log two events");
+  CHECK(g_mock_event_ids_len == 2u, "two event ids recorded");
+  CHECK(g_mock_event_ids[0] == LOG_EVT_SAFE_ENTRY, "first event must be LOG_EVT_SAFE_ENTRY");
+  CHECK(g_mock_event_ids[1] == LOG_EVT_MODE_CHANGE, "second event must be LOG_EVT_MODE_CHANGE");
+
+  printf("test_log_safe_entry_on_transition_to_safe: OK\n");
+}
 
 int main(void)
 {
@@ -543,6 +669,11 @@ int main(void)
   test_log_payload_format();
   test_no_log_on_same_mode();
   test_mode_entry_tick_updates();
+  test_log_safe_entry_on_transition_to_safe();
+  test_safe_dwell_blocks_until_elapsed();
+  test_safe_dwell_restarts();
+  test_safe_dwell_fault_precedence();
+  test_safe_dwell_matrix_unchanged();
 
   if (g_failures == 0)
   {

@@ -1,6 +1,6 @@
 # Memory Map — RP2350 Flash & SRAM Layout
 
-**Last Updated**: 2026-06-24
+**Last Updated**: 2026-12-28
 
 ---
 
@@ -48,14 +48,25 @@ Single source of truth: [`include/internal_flash_layout.h`](../../include/intern
            │                              │    factory restore (W25Q64 → flash)
 0x1030FFFF ├──────────────────────────────┤
 0x10310000 ┌──────────────────────────────┐
-           │  FMM Metadata  (4 KB)        │  ← Boot record ring, failure
-           │                              │    counters, slot metadata
+           │  FMM metadata (4 KB)         │  ← slot metadata: Slot A @+0x40,
+           │                              │    Slot B @+0x80
 0x10310FFF ├──────────────────────────────┤
 0x10311000 ┌──────────────────────────────┐
-           │  Reserved  (956 KB)          │  ← Future use (FMM records,
-           │                              │    extended logging, etc.)
-0x103FFFFF └──────────────────────────────┘
+           │  Boot log ring (4 KB)        │  ← 128 × boot_log_entry_t (32 B)
+0x10311FFF ├──────────────────────────────┤
+0x10312000 ┌──────────────────────────────┐
+           │  Reserved (1008 KB)          │  ← Future use
+0x103FBFFF ├──────────────────────────────┤
+0x103FC000 ┌──────────────────────────────┐
+           │  App flash log (16 KB)       │  ← 4 × 4 KB Class-A logger
+0x103FFFFF └──────────────────────────────┘     sectors (flash_backend.c)
 ```
+
+> `boot_meta_t` lives in its own 4 KB sector at `0x10221000`
+> (`include/boot_meta.h`), inside the golden-image address range (the golden
+> image area is never written at runtime; the golden image source is the
+> external W25Q64). See [BOOT_AND_RESET.md](BOOT_AND_RESET.md) for the exact
+> fields and layout of all boot records.
 
 ### Region Details
 
@@ -66,16 +77,24 @@ Single source of truth: [`include/internal_flash_layout.h`](../../include/intern
 | **Slot B** | `0x10110000` | 1 MB | (same linker, offset adjusted) | Fallback image for A/B update |
 | **Golden Metadata** | `0x10210000` | 4 KB | — | CRC32, version, size of golden image |
 | **Golden Image** | `0x10211000` | 956 KB | — | Pristine firmware copy on external W25Q64 SPI flash |
-| **FMM Metadata** | `0x10310000` | 4 KB | — | Boot metadata (`boot_meta_t`), per-slot metadata (`slot_metadata_t`) |
-| **Reserved** | `0x10311000` | 956 KB | — | Future use |
+| **Boot meta** | `0x10221000` | 4 KB | — | `boot_meta_t` sector (`include/boot_meta.h`) |
+| **FMM metadata** | `0x10310000` | 4 KB | — | Per-slot metadata (`slot_metadata_t`): Slot A @ +0x40, Slot B @ +0x80 |
+| **Boot log** | `0x10311000` | 4 KB | — | `boot_log_entry_t` ring (128 × 32 B) |
+| **Reserved** | `0x10312000` | 1008 KB | — | Future use |
+| **App flash log** | `0x103FC000` | 16 KB | — | Class-A logger sectors (4 × 4 KB, `flash_backend.c`) |
 
-### Boot Metadata Layout (FMM sector, 4 KB at `0x10310000`)
+### Boot metadata layout
+
+`boot_meta_t` is stored in its own sector at `0x10221000` (4 KB, 24-byte struct
+at offset 0). The FMM metadata sector `0x10310000` holds the two slot
+metadata records:
 
 ```
-Offset 0x0000 ├── boot_meta_t  (~64 B)    ← magic, slot fail counters, POST codes
-Offset 0x0040 ├── Slot A metadata (24 B)   ← slot_metadata_t for Slot A
-Offset 0x0080 ├── Slot B metadata (24 B)   ← slot_metadata_t for Slot B
-Offset 0x00C0 └── (unused / future)        ← remaining 3904 bytes
+0x10221000 └── boot_meta_t (24 B @ +0x00)     ← magic, slot fail counters, reset cause, crc32
+0x10310000 ├── (unused @ +0x00..+0x3F)
+           ├── slot_metadata_t Slot A (24 B @ +0x40)
+           ├── slot_metadata_t Slot B (24 B @ +0x80)
+           └── (unused @ +0x98..+0xFFF)
 ```
 
 Both `slot_metadata_t` and `boot_meta_t` have CRC32 self-checks.
@@ -105,15 +124,19 @@ typedef struct __attribute__((packed)) {
     uint32_t timestamp;        // Boot timestamp
     uint32_t last_jump_addr;   // Last address jumped to
     uint8_t  last_crc_result;  // CRC_RESULT_* from most recent attempt
-    uint8_t  _pad[3];          // Reserved
-    uint32_t crc32;            // CRC32 over magic.._pad fields
+    uint8_t  fsw_confirmed;    // 1 once the app confirmed the boot
+    uint8_t  reset_cause;      // 1=POR, 2=WDT timeout, 3=SW forced
+    uint8_t  _pad[1];
+    uint32_t crc32;            // CRC32 over first 20 bytes
 } boot_meta_t;
 ```
 
 ### Boot Flow
 
 ```
-Reset → BootROM → Bootloader @ 0x10000000
+Reset (POR or watchdog) → BootROM → Bootloader @ 0x10000000
+                       │
+                       ├─ disable watchdog, init clocks/tick, read boot_meta
                        │
                        ├─ Slot A CRC32 OK?  ──✓──→ Jump to Slot A
                        │     │ FAIL
@@ -122,13 +145,20 @@ Reset → BootROM → Bootloader @ 0x10000000
                        │     │ FAIL
                        │     ▼
                        ├─ Fresh binary? (valid ARM vector table)
-                       │     │ YES → Jump (trust-on-first-boot)
+                       │     │ YES → Jump (trust-on-first-boot; current normal path)
                        │     ▼
                        ├─ Golden restore    ──✓──→ Restore Slot A → jump
                        │     │ FAIL
                        │     ▼
                        └─ HALT (wfi) — POST_GOLDEN_CRC_FAIL
+
+Before every jump: write boot_status_t (0x2007FF00) + boot_log entry (0x10311000)
++ boot_meta, arm 16.78 s watchdog preserving scratch[4], clear PSM.FRCE_OFF
+(RP2350-E19), then VTOR = slot base and branch.
 ```
+
+Full details (watchdog tick, scratch[4] rules, `REBOOT`, RP2350-E19): see
+[BOOT_AND_RESET.md](BOOT_AND_RESET.md).
 
 ---
 
@@ -175,13 +205,18 @@ The firmware linker script (`linker/memmap_golden.ld`) partitions SRAM as:
 
 ### Boot Info Region
 
-The bootloader writes POST codes to a known SRAM location for diagnostic readback:
+The bootloader writes a `boot_status_t` (24 B, magic `0xB007B007`) to SRAM for
+diagnostic readback:
 
-- **POST code**: `*(volatile uint32_t *)0x20040000`
-- **POST valid marker**: `*(volatile uint32_t *)0x20040004` (written as `0x504F5354` = `"POST"`)
+- **Location**: `BOOT_STATUS_ADDR = 0x2007FF00` (`include/boot_info.h`)
+- Fields: `boot_count`, `current_slot` (1=A, 2=B), `boot_reason`, `golden_valid`,
+  `flags` (bit0 CRC_OK), `last_crc_computed`, `last_crc_expected`,
+  `reset_cause`, `slot_a_failures`, `slot_b_failures`.
+- The application reads it via `boot_info` and clears it (`boot_status_clear()`).
 
 This survives soft reset (SRAM is retained) and can be read by a debugger or
-a subsequent boot stage to determine why the last boot failed.
+a subsequent boot stage to determine why the last boot failed. The bootloader
+also appends a `boot_log_entry_t` (32 B) to the flash ring at `0x10311000`.
 
 ### FreeRTOS Heap
 
@@ -259,5 +294,6 @@ correct XIP addresses.
 - [`linker/memmap_bootloader.ld`](../../linker/memmap_bootloader.ld) — Bootloader linker script
 - [`config/FreeRTOSConfig.h`](../../config/FreeRTOSConfig.h) — Heap and stack config
 - [`bootloader/bootloader.c`](../../bootloader/bootloader.c) — Boot flow and golden restore
+- [BOOT_AND_RESET.md](BOOT_AND_RESET.md) — Boot chain, watchdog, warm reset / REBOOT and diagnostics runbook
 - [`scripts/pico_ci.sh`](../../scripts/pico_ci.sh) — CI pipeline that builds both UF2s and combines them
 - [`scripts/combine_uf2.py`](../../scripts/combine_uf2.py) — UF2 combiner tool

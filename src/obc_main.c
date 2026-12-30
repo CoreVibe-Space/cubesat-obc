@@ -11,6 +11,7 @@
 #include <stdio.h>
 
 // Project headers
+#include "actuator_output.h"
 #include "attitude_control_task.h"
 #include "bh1750.h"
 #include "boot_meta.h"
@@ -29,6 +30,8 @@
 #include "gps_driver.h"
 #include "health_monitor_task.h"
 #include "ina219.h"
+#include "log_event_ids.h"
+#include "logger.h"
 #include "payload_task.h"
 #include "post.h"
 #include "sensor_read_task.h"
@@ -103,6 +106,14 @@ static void vStartupTask(void *pvParameters)
   printf("\r\n[STARTUP] Subsystem init begin\r\n");
   fflush(stdout);
 
+  /* Event logger (single canonical implementation: src/services/log/logger.c).
+   * Initialised first so SYSTEM_BOOT, POST and every later event are recorded. */
+  printf("  logger_init...\r\n");
+  fflush(stdout);
+  int log_rc = logger_init();
+  printf("  Logger: %s\r\n", log_rc == 0 ? "OK" : "ERROR");
+  fflush(stdout);
+
 #ifdef PICO_BUILD
   /* Activate MPU now — scheduler is running, SMP spinlocks and stacks are stable.
    * (configENABLE_MPU=0 means FreeRTOS leaves MPU management to us.) */
@@ -134,6 +145,13 @@ static void vStartupTask(void *pvParameters)
   printf("  eps_monitor_init...\r\n");
   fflush(stdout);
   eps_monitor_init();
+
+  /* Actuator outputs: Option A pin map, rail/drivers start disabled and
+   * all PWM/DIR lines safe until a flight mode enables them. */
+  printf("  actuator_output_init...\r\n");
+  fflush(stdout);
+  int act_res = actuator_output_init();
+  printf("  Actuators: %s\r\n", act_res == 0 ? "OK" : "ERROR");
 
 #ifdef PICO_BUILD
   printf("  i2c_bus_init...\r\n");
@@ -218,6 +236,7 @@ static void vStartupTask(void *pvParameters)
       printf("[STARTUP] POST CRITICAL FAIL — forcing SAFE mode\r\n");
       fflush(stdout);
       fmm_force_safe();
+      log_event(LOG_EVT_SAFE_ENTRY, LOG_CLASS_CRITICAL, NULL, 0);
     }
     else
     {
@@ -274,7 +293,7 @@ static void vStartupTask(void *pvParameters)
       "Telemetry");
   CHK(xTaskCreate(vCommandTask, "Command", 2048, NULL, tskIDLE_PRIORITY + 2, HPTR(h_cmd)),
       "Command");
-  CHK(xTaskCreate(vHealthMonitorTask, "HealthMon", 2048, NULL, tskIDLE_PRIORITY + 1,
+  CHK(xTaskCreate(vHealthMonitorTask, "HealthMon", 2048, NULL, tskIDLE_PRIORITY + 2,
                   HPTR(h_health)),
       "HealthMon");
 
@@ -287,9 +306,10 @@ static void vStartupTask(void *pvParameters)
   CHK(xTaskCreate(vDeployMonitorTask, "DeployMon", 2048, NULL, tskIDLE_PRIORITY + 2, NULL),
       "DeployMon");
 
-  printf("  payload_task_init...\r\n");
-  fflush(stdout);
-  payload_task_init();
+  /* Payload/camera/RM3100/radiation are descoped for the current baseline
+   * (BASELINE_STATUS §4.1). The legacy payload task is intentionally NOT
+   * started: its descoped pin assignments conflict with the Option A
+   * actuator pin map (GPIO6/14/21/2/3). */
 
 #ifdef PICO_BUILD
   /* Link Health Monitor handle to Fault Manager for ISR-safe FDIR signaling */
@@ -394,11 +414,12 @@ int main(void)
   xTaskCreate(vStartupTask, "Startup", 2048, NULL, configMAX_PRIORITIES - 1, NULL);
 
   /* Enable hardware watchdog before starting any tasks.
-   * Timeout: 8 000 ms — allows ~1.5 missed health-monitor ticks (5 s each)
-   * before a forced reset.  Configured BEFORE vTaskStartScheduler so the
-   * watchdog counts from boot, not from the first health-monitor feed.
+   * Timeout: 15 000 ms — allows ~2 missed health-monitor ticks (5 s each)
+   * before a forced reset (plus slack for the first tick while startup
+   * finishes).  Configured BEFORE vTaskStartScheduler so the watchdog
+   * counts from boot, not from the first health-monitor feed.
    * pause_on_debug=false inside the HAL so single-core RP2350 WDT works. */
-  watchdog_hal_init(8000);
+  watchdog_hal_init(15000);
 
   printf("[BOOT] starting scheduler...\r\n");
   fflush(stdout);

@@ -15,6 +15,7 @@
 #include "fw_upload.h"
 #include "gps_driver.h"
 #include "ina219.h"
+#include "logger.h"
 #include "mag_calib.h"
 #include "payload_task.h"
 #include "post.h"
@@ -22,6 +23,7 @@
 #include "sun_sensor.h"
 #include "task.h"
 #include "telemetry_task.h"
+#include "watchdog_hal.h"
 #include "wcet_profiler.h"
 
 #include <csp/csp.h>
@@ -189,7 +191,7 @@ static void cmd_reboot(const char *cmd)
   uart1_puts_safe("[CMD] REBOOT OK\r\n");
   printf("[command_task] Text command: REBOOT\r\n");
   vTaskDelay(pdMS_TO_TICKS(100));
-  watchdog_reboot(0, 0, 10);
+  watchdog_hal_reset();
 }
 
 static void cmd_status(const char *cmd)
@@ -437,6 +439,10 @@ static void cmd_mode(const char *cmd)
     {
       snprintf(buf, sizeof(buf), "[CMD] MODE=%d BLOCKED BY FAULT\r\n", mode);
     }
+    else if (result == FMM_ERR_SAFE_DWELL)
+    {
+      snprintf(buf, sizeof(buf), "[CMD] MODE=%d SAFE DWELL ACTIVE\r\n", mode);
+    }
     else
     {
       snprintf(buf, sizeof(buf), "[CMD] MODE=%d FAILED\r\n", mode);
@@ -489,7 +495,7 @@ static void cmd_help(const char *cmd)
   uart1_write_unsafe("[CMD] POWER_TEST          test INA219 bus power\r\n");
   uart1_write_unsafe("[CMD] SOLAR_TEST          test solar panel ADC\r\n");
   uart1_write_unsafe("[CMD] ── Misc ──\r\n");
-  uart1_write_unsafe("[CMD] LOG                 dump event log (TODO)\r\n");
+  uart1_write_unsafe("[CMD] LOG [n]             dump recent event log (1-16, default 8)\r\n");
   uart1_write_unsafe("[CMD] SETTIME YYYY MM DD HH MM SS   set RTC\r\n");
   uart1_write_unsafe("[CMD] HELP                this message\r\n");
   uart1_release_lock();
@@ -497,8 +503,62 @@ static void cmd_help(const char *cmd)
 
 static void cmd_log(const char *cmd)
 {
-  (void)cmd;
-  uart1_puts_safe("[CMD] LOG: dump not implemented\r\n");
+  uint32_t count = 8u;
+  if (cmd[3] == ' ')
+  {
+    char *endptr = NULL;
+    errno = 0;
+    long val = strtol(cmd + 4, &endptr, 10);
+    if ((endptr != (cmd + 4)) && (*endptr == '\0') && (errno == 0) && (val > 0))
+    {
+      count = (val > 16) ? 16u : (uint32_t)val;
+    }
+  }
+
+  log_event_t recent[16];
+  size_t n = log_read_recent(recent, (size_t)count);
+  if (n == 0u)
+  {
+    uart1_puts_safe("[CMD] LOG: no events\r\n");
+    return;
+  }
+
+  char buf[160];
+  uart1_acquire_lock();
+  snprintf(buf, sizeof(buf), "[CMD] LOG: %u recent event(s) (newest first)\r\n", (unsigned int)n);
+  uart1_write_unsafe(buf);
+  for (size_t i = 0u; i < n; i++)
+  {
+    int pos = snprintf(buf, sizeof(buf), "[CMD] LOG %u/%u t=%lu id=0x%04X cls=%u sub=0x%02X data=",
+                       (unsigned int)(i + 1u), (unsigned int)n,
+                       (unsigned long)recent[i].timestamp_ms, (unsigned int)recent[i].event_id,
+                       (unsigned int)recent[i].severity, (unsigned int)recent[i].subsystem);
+    if (pos < 0)
+    {
+      continue;
+    }
+    for (size_t b = 0u; b < sizeof(recent[i].data); b++)
+    {
+      if ((size_t)pos + 3u >= sizeof(buf))
+      {
+        break;
+      }
+      int w = snprintf(&buf[pos], sizeof(buf) - (size_t)pos, "%02X", recent[i].data[b]);
+      if (w <= 0)
+      {
+        break;
+      }
+      pos += w;
+    }
+    if ((size_t)pos + 2u < sizeof(buf))
+    {
+      buf[pos++] = '\r';
+      buf[pos++] = '\n';
+      buf[pos] = '\0';
+    }
+    uart1_write_unsafe(buf);
+  }
+  uart1_release_lock();
 }
 
 /* ── Reset (handles RESET, RESETGPS, RESETGPS COLD) ──────────── */
@@ -795,6 +855,10 @@ static void cmd_deploy(const char *cmd)
       data_layer_set_deploy_in_progress(true);
       uart1_puts_safe("[CMD] DEPLOY: transition to DETUMBLE\r\n");
     }
+    else if (r == FMM_ERR_SAFE_DWELL)
+    {
+      uart1_puts_safe("[CMD] DEPLOY: SAFE dwell active\r\n");
+    }
     else
     {
       uart1_puts_safe("[CMD] DEPLOY: transition failed\r\n");
@@ -864,7 +928,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
     printf("[command_task] Executing REBOOT command. Rebooting system...\n");
     vTaskDelay(pdMS_TO_TICKS(100));  // allow logs to flush
 #ifdef PICO_BUILD
-    watchdog_reboot(0, 0, 10);
+    watchdog_hal_reset();
 #else
     printf("Simulating reboot on host.\n");
 #endif

@@ -17,6 +17,7 @@
  *   12. log_read_recent() yields 0 for a NULL output pointer
  */
 
+#include "../../include/flash_backend.h"
 #include "../../include/log_event_ids.h"
 #include "../../include/logger.h"
 
@@ -24,6 +25,76 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+
+/* ------------------------------------------------------------------ */
+/* flash_backend mocks (strong symbols)                                */
+/* ------------------------------------------------------------------ */
+
+static int s_flush_calls = 0;
+static uint8_t s_last_flush[64];
+static size_t s_last_flush_len = 0;
+static int s_ring_seen_at_flush = 0;
+static int s_recover_calls = 0;
+static const uint8_t *s_recover_payload = NULL;
+static uint32_t s_recover_len = 0;
+#define MAX_RECOVER_CHUNKS 4
+static int s_recover_chunks = 0;
+static const uint8_t *s_recover_chunk_ptr[MAX_RECOVER_CHUNKS] = {NULL};
+static uint32_t s_recover_chunk_len[MAX_RECOVER_CHUNKS] = {0};
+
+void flash_backend_flush(const uint8_t *buf, size_t len)
+{
+  s_flush_calls++;
+  if ((buf != NULL) && (len <= sizeof(s_last_flush)))
+  {
+    (void)memcpy(s_last_flush, buf, len);
+    s_last_flush_len = len;
+    /* Observe whether the RAM ring already contains this exact record. */
+    log_event_t newest;
+    s_ring_seen_at_flush = (len == sizeof(log_event_t) && log_read_recent(&newest, 1u) == 1u &&
+                            memcmp(&newest, buf, sizeof(log_event_t)) == 0)
+                               ? 1
+                               : 0;
+  }
+}
+
+void flash_backend_recover(void (*cb)(const uint8_t *payload, uint32_t len))
+{
+  s_recover_calls++;
+  if (cb == NULL)
+  {
+    return;
+  }
+  if (s_recover_chunks > 0)
+  {
+    for (int i = 0; i < s_recover_chunks; i++)
+    {
+      if ((s_recover_chunk_ptr[i] != NULL) && (s_recover_chunk_len[i] > 0u))
+      {
+        cb(s_recover_chunk_ptr[i], s_recover_chunk_len[i]);
+      }
+    }
+    return;
+  }
+  if ((s_recover_payload != NULL) && (s_recover_len > 0u))
+  {
+    cb(s_recover_payload, s_recover_len);
+  }
+}
+
+static void reset_flash_mocks(void)
+{
+  s_flush_calls = 0;
+  memset(s_last_flush, 0, sizeof(s_last_flush));
+  s_last_flush_len = 0;
+  s_ring_seen_at_flush = 0;
+  s_recover_calls = 0;
+  s_recover_payload = NULL;
+  s_recover_len = 0;
+  s_recover_chunks = 0;
+  memset(s_recover_chunk_ptr, 0, sizeof(s_recover_chunk_ptr));
+  memset(s_recover_chunk_len, 0, sizeof(s_recover_chunk_len));
+}
 
 /* ------------------------------------------------------------------ */
 /* Test helpers                                                        */
@@ -322,8 +393,7 @@ static void test_overflow_oldest_not_critical(void)
   CHECK(n == RING_CAP, "overflow when oldest not CRITICAL must preserve ring count");
 
   /* Newest event must be the one we just added */
-  CHECK(buf[0].event_id == LOG_EVT_CMD_CLASS_B,
-        "newest event after overflow must be CMD_CLASS_B");
+  CHECK(buf[0].event_id == LOG_EVT_CMD_CLASS_B, "newest event after overflow must be CMD_CLASS_B");
 
   printf("test_overflow_oldest_not_critical: OK\n");
 }
@@ -355,8 +425,7 @@ static void test_overflow_critical_oldest(void)
   CHECK(n == RING_CAP, "overflow with INFO oldest must preserve ring count");
 
   /* Newest must be the event we just wrote */
-  CHECK(buf[0].event_id == LOG_EVT_CMD_CLASS_B,
-        "newest event after overflow must be CMD_CLASS_B");
+  CHECK(buf[0].event_id == LOG_EVT_CMD_CLASS_B, "newest event after overflow must be CMD_CLASS_B");
 
   /* Verify NO overflow marker (LOG_EVT_LOG_OVERFLOW) was written.
    * Lines 181-185 of logger.c are unreachable when oldest is INFO
@@ -370,10 +439,271 @@ static void test_overflow_critical_oldest(void)
       break;
     }
   }
-  CHECK(!found_overflow,
-        "LOG_EVT_LOG_OVERFLOW marker must NOT be written when oldest is INFO");
+  CHECK(!found_overflow, "LOG_EVT_LOG_OVERFLOW marker must NOT be written when oldest is INFO");
 
   printf("test_overflow_critical_oldest: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 15: Class-A event persisted via flash_backend_flush            */
+/* ------------------------------------------------------------------ */
+
+static void test_persist_class_a_flush(void)
+{
+  reset_flash_mocks();
+  logger_init(); /* recover called, no flush for INFO boot event */
+  CHECK(s_recover_calls == 1, "logger_init must call flash_backend_recover once");
+  CHECK(s_flush_calls == 0, "INFO boot event must not be flushed");
+
+  uint8_t payload[4] = {0x11, 0x22, 0x33, 0x44};
+  log_event(LOG_EVT_SAFE_ENTRY, LOG_CLASS_CRITICAL, payload, sizeof(payload));
+
+  CHECK(s_flush_calls == 1, "Class-A event must be flushed once");
+  CHECK(s_last_flush_len == sizeof(log_event_t), "flush payload must be one 40-byte record");
+  log_event_t rec;
+  memset(&rec, 0, sizeof(rec));
+  memcpy(&rec, s_last_flush, sizeof(rec));
+  CHECK(rec.event_id == LOG_EVT_SAFE_ENTRY, "flushed record event_id");
+  CHECK(rec.severity == (uint8_t)LOG_CLASS_CRITICAL, "flushed record severity");
+  CHECK(rec.data[0] == 0x11 && rec.data[3] == 0x44, "flushed record payload preserved");
+  CHECK(s_ring_seen_at_flush == 1, "flush must happen after the ring update");
+  printf("test_persist_class_a_flush: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 16: Class-B and Class-C events are not flushed                 */
+/* ------------------------------------------------------------------ */
+
+static void test_only_class_a_flushed(void)
+{
+  reset_flash_mocks();
+  logger_init();
+  reset_flash_mocks();
+  s_recover_calls = 0;
+
+  log_event(LOG_EVT_MODE_CHANGE, LOG_CLASS_OPERATIONAL, NULL, 0u);
+  log_event(LOG_EVT_CONFIG_APPLIED, LOG_CLASS_INFO, NULL, 0u);
+
+  CHECK(s_flush_calls == 0, "Class-B/Class-C events must not be flushed");
+  printf("test_only_class_a_flushed: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 17: Class-A persisted even when RAM ring is full of Class-A    */
+/* ------------------------------------------------------------------ */
+
+static void test_flush_class_a_when_ring_full(void)
+{
+  reset_flash_mocks();
+  logger_init();
+  log_clear_info();
+
+  for (uint32_t i = 0u; i < RING_CAP; i++)
+  {
+    log_event(LOG_EVT_SAFE_ENTRY, LOG_CLASS_CRITICAL, NULL, 0u);
+  }
+
+  reset_flash_mocks();
+  s_recover_calls = 0;
+  log_event(LOG_EVT_WATCHDOG_RESET, LOG_CLASS_CRITICAL, NULL, 0u);
+
+  CHECK(s_flush_calls == 1, "Class-A event must be flushed even if ring insert is dropped");
+  log_event_t rec;
+  memset(&rec, 0, sizeof(rec));
+  memcpy(&rec, s_last_flush, sizeof(rec));
+  CHECK(rec.event_id == LOG_EVT_WATCHDOG_RESET, "flushed record is the incoming Class-A event");
+  printf("test_flush_class_a_when_ring_full: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 18: boot recovery replays Class-A records before SYSTEM_BOOT   */
+/* ------------------------------------------------------------------ */
+
+static void test_recover_class_a_records(void)
+{
+  reset_flash_mocks();
+  log_event_t recs[2];
+  memset(recs, 0, sizeof(recs));
+  recs[0].timestamp_ms = 111u;
+  recs[0].event_id = LOG_EVT_SAFE_ENTRY;
+  recs[0].severity = (uint8_t)LOG_CLASS_CRITICAL;
+  recs[1].timestamp_ms = 222u;
+  recs[1].event_id = LOG_EVT_WATCHDOG_RESET;
+  recs[1].severity = (uint8_t)LOG_CLASS_CRITICAL;
+  s_recover_payload = (const uint8_t *)recs;
+  s_recover_len = (uint32_t)sizeof(recs);
+
+  logger_init();
+
+  CHECK(s_recover_calls == 1, "recover called once");
+  CHECK(s_flush_calls == 0, "recovered records must not be re-flushed");
+  log_event_t buf[4];
+  memset(buf, 0, sizeof(buf));
+  size_t n = log_read_recent(buf, 4u);
+  CHECK(n == 3u, "expected recovered (2) + boot (1) events");
+  CHECK(buf[0].event_id == LOG_EVT_SYSTEM_BOOT, "boot event is newest");
+  CHECK(buf[1].event_id == LOG_EVT_WATCHDOG_RESET, "second newest is last recovered record");
+  CHECK(buf[2].event_id == LOG_EVT_SAFE_ENTRY, "third is first recovered record");
+  CHECK(buf[2].severity == (uint8_t)LOG_CLASS_CRITICAL, "recovered record keeps Class-A severity");
+  printf("test_recover_class_a_records: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 19: recovery filters invalid / non-Class-A records             */
+/* ------------------------------------------------------------------ */
+
+static void test_recover_filters_invalid(void)
+{
+  reset_flash_mocks();
+  log_event_t recs[3];
+  memset(recs, 0, sizeof(recs));
+  recs[0].event_id = LOG_EVT_SAFE_ENTRY;
+  recs[0].severity = (uint8_t)LOG_CLASS_CRITICAL;
+  recs[1].event_id = LOG_EVT_MODE_CHANGE;
+  recs[1].severity = (uint8_t)LOG_CLASS_OPERATIONAL;
+  recs[2].event_id = 0u;
+  recs[2].severity = (uint8_t)LOG_CLASS_CRITICAL;
+  s_recover_payload = (const uint8_t *)recs;
+  s_recover_len = (uint32_t)sizeof(recs);
+  logger_init();
+
+  log_event_t buf[4];
+  memset(buf, 0, sizeof(buf));
+  size_t n = log_read_recent(buf, 4u);
+  CHECK(n == 2u, "only the valid Class-A record plus boot must survive");
+  CHECK(buf[0].event_id == LOG_EVT_SYSTEM_BOOT, "boot event present");
+  CHECK(buf[1].event_id == LOG_EVT_SAFE_ENTRY, "valid critical record recovered");
+
+  /* Malformed length (not a multiple of 40) is ignored. */
+  reset_flash_mocks();
+  static const uint8_t junk[7] = {1, 2, 3, 4, 5, 6, 7};
+  s_recover_payload = junk;
+  s_recover_len = 7u;
+  logger_init();
+  n = log_read_recent(buf, 4u);
+  CHECK(n == 1u, "malformed recovery payload ignored (boot only)");
+  printf("test_recover_filters_invalid: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 20: recovered records capped so SYSTEM_BOOT always fits        */
+/* ------------------------------------------------------------------ */
+
+static log_event_t s_many_recs[RING_CAP + 1];
+
+static void test_recover_cap(void)
+{
+  reset_flash_mocks();
+  memset(s_many_recs, 0, sizeof(s_many_recs));
+  for (uint32_t i = 0u; i < RING_CAP; i++)
+  {
+    s_many_recs[i].event_id = LOG_EVT_SAFE_ENTRY;
+    s_many_recs[i].severity = (uint8_t)LOG_CLASS_CRITICAL;
+    s_many_recs[i].timestamp_ms = i;
+  }
+  s_recover_payload = (const uint8_t *)s_many_recs;
+  s_recover_len = (uint32_t)sizeof(s_many_recs);
+
+  logger_init();
+  log_event_t buf[RING_CAP];
+  memset(buf, 0, sizeof(buf));
+  size_t n = log_read_recent(buf, RING_CAP);
+  CHECK(n == RING_CAP, "ring must be full (319 recovered + boot)");
+  CHECK(buf[0].event_id == LOG_EVT_SYSTEM_BOOT, "boot event must always be recorded");
+  printf("test_recover_cap: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 20b: pre-init and zero-id Class-A events never flush           */
+/* ------------------------------------------------------------------ */
+
+static void test_preinit_and_zero_id_no_flush(void)
+{
+  /* Other tests have already initialised the logger, so this specifically
+   * checks zero-id rejection; pre-init path is covered first in main. */
+  reset_flash_mocks();
+  logger_init();
+  reset_flash_mocks();
+  s_recover_calls = 0;
+
+  log_event(0u, LOG_CLASS_CRITICAL, NULL, 0u);
+  CHECK(s_flush_calls == 0, "event_id 0 must not flush");
+  printf("test_preinit_and_zero_id_no_flush: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 20c: pre-init Class-A is ignored                               */
+/* ------------------------------------------------------------------ */
+
+static void test_preinit_class_a_ignored(void)
+{
+  reset_flash_mocks();
+  log_event(LOG_EVT_SAFE_ENTRY, LOG_CLASS_CRITICAL, NULL, 0u);
+  CHECK(s_flush_calls == 0, "pre-init Class-A event must not flush");
+  CHECK(log_read_recent(NULL, 1u) == 0u, "pre-init log_read_recent returns 0");
+  printf("test_preinit_class_a_ignored: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 21: invalid-first recovery payload still caps correctly        */
+/* ------------------------------------------------------------------ */
+
+static void test_recover_invalid_first_cap(void)
+{
+  reset_flash_mocks();
+  memset(s_many_recs, 0, sizeof(s_many_recs));
+  s_many_recs[0].event_id = LOG_EVT_SYSTEM_BOOT;
+  s_many_recs[0].severity = (uint8_t)LOG_CLASS_INFO;
+  for (uint32_t i = 1u; i <= RING_CAP; i++)
+  {
+    s_many_recs[i].event_id = LOG_EVT_SAFE_ENTRY;
+    s_many_recs[i].severity = (uint8_t)LOG_CLASS_CRITICAL;
+    s_many_recs[i].timestamp_ms = 1000u + i;
+  }
+  s_recover_payload = (const uint8_t *)s_many_recs;
+  s_recover_len = (uint32_t)(sizeof(log_event_t) * (RING_CAP + 1u));
+
+  logger_init();
+  log_event_t buf[RING_CAP];
+  memset(buf, 0, sizeof(buf));
+  size_t n = log_read_recent(buf, RING_CAP);
+  CHECK(n == RING_CAP, "non-critical first record skipped; cap still 319 + boot");
+  CHECK(buf[0].event_id == LOG_EVT_SYSTEM_BOOT, "boot event must be newest");
+  CHECK(buf[1].timestamp_ms == (1000u + RING_CAP - 1u),
+        "newest recovered record is the 319th accepted critical record");
+  printf("test_recover_invalid_first_cap: OK\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Test 22: global cap across multiple recovery callbacks              */
+/* ------------------------------------------------------------------ */
+
+static log_event_t s_chunk_recs[400];
+
+static void test_recover_multiple_callbacks_cap(void)
+{
+  reset_flash_mocks();
+  memset(s_chunk_recs, 0, sizeof(s_chunk_recs));
+  for (uint32_t i = 0u; i < 400u; i++)
+  {
+    s_chunk_recs[i].event_id = LOG_EVT_SAFE_ENTRY;
+    s_chunk_recs[i].severity = (uint8_t)LOG_CLASS_CRITICAL;
+    s_chunk_recs[i].timestamp_ms = 2000u + i;
+  }
+  s_recover_chunks = 2;
+  s_recover_chunk_ptr[0] = (const uint8_t *)&s_chunk_recs[0];
+  s_recover_chunk_len[0] = (uint32_t)(sizeof(log_event_t) * 200u);
+  s_recover_chunk_ptr[1] = (const uint8_t *)&s_chunk_recs[200];
+  s_recover_chunk_len[1] = (uint32_t)(sizeof(log_event_t) * 200u);
+
+  logger_init();
+  log_event_t buf[RING_CAP];
+  memset(buf, 0, sizeof(buf));
+  size_t n = log_read_recent(buf, RING_CAP);
+  CHECK(n == RING_CAP, "global cap across callbacks yields 319 recovered + boot");
+  CHECK(buf[0].event_id == LOG_EVT_SYSTEM_BOOT, "boot event present after multi-chunk recovery");
+  CHECK(buf[1].timestamp_ms == (2000u + 318u), "last accepted recovered record preserved");
+  printf("test_recover_multiple_callbacks_cap: OK\n");
 }
 
 /* ------------------------------------------------------------------ */
@@ -382,6 +712,7 @@ static void test_overflow_critical_oldest(void)
 
 int main(void)
 {
+  test_preinit_class_a_ignored();
   test_init_writes_boot();
   test_store_and_retrieve();
   test_read_capped_to_stored();
@@ -396,6 +727,15 @@ int main(void)
   test_null_output_returns_zero();
   test_overflow_oldest_not_critical();
   test_overflow_critical_oldest();
+  test_persist_class_a_flush();
+  test_only_class_a_flushed();
+  test_flush_class_a_when_ring_full();
+  test_recover_class_a_records();
+  test_recover_filters_invalid();
+  test_recover_cap();
+  test_preinit_and_zero_id_no_flush();
+  test_recover_invalid_first_cap();
+  test_recover_multiple_callbacks_cap();
 
   if (g_failures == 0)
   {

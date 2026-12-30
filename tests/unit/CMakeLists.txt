@@ -224,7 +224,7 @@ if(NOT PICO_BUILD)
         ../../src/control/quaternion.c
     )
     target_include_directories(test_fmm PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
-    target_link_libraries(test_fmm m)
+    target_link_libraries(test_fmm m actuators_lib)
     add_test(NAME fmm_test COMMAND test_fmm)
 
     # POST suite — boot reason names, critical-fail detection, host-run validation
@@ -250,7 +250,7 @@ if(NOT PICO_BUILD)
         ../../src/control/quaternion.c
     )
     target_include_directories(test_deploy_monitor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
-    target_link_libraries(test_deploy_monitor m lib_lib)
+    target_link_libraries(test_deploy_monitor m lib_lib actuators_lib)
     add_test(NAME deploy_monitor_test COMMAND test_deploy_monitor)
 
     # PR-4 gate: Fault Manager — table, severity, auto-clear, CRITICAL side-effects.
@@ -264,7 +264,7 @@ if(NOT PICO_BUILD)
         ../../src/control/quaternion.c
     )
     target_include_directories(test_fault_manager PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
-    target_link_libraries(test_fault_manager m)
+    target_link_libraries(test_fault_manager m actuators_lib)
     add_test(NAME fault_manager_test COMMAND test_fault_manager)
 
     # CDR-SAF-04 / OI-SW-5: Fault injection matrix — all 25 fault IDs, all subsystems,
@@ -278,7 +278,7 @@ if(NOT PICO_BUILD)
         ../../src/control/quaternion.c
     )
     target_include_directories(test_fault_injection PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
-    target_link_libraries(test_fault_injection m)
+    target_link_libraries(test_fault_injection m actuators_lib)
     add_test(NAME fault_injection_test COMMAND test_fault_injection)
 
     add_executable(test_fdir_isr
@@ -304,7 +304,7 @@ if(NOT PICO_BUILD)
         ../../src/control/quaternion.c
     )
     target_include_directories(test_eps_monitor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
-    target_link_libraries(test_eps_monitor m)
+    target_link_libraries(test_eps_monitor m actuators_lib)
     add_test(NAME eps_monitor_test COMMAND test_eps_monitor)
 
     # PR-6 gate: Persistent Logger — ring buffer, class protection, payload,
@@ -404,7 +404,7 @@ if(NOT PICO_BUILD)
         ../../src/drivers/host_spi_gpio_stubs.c
     )
     target_include_directories(test_watchdog PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
-    target_link_libraries(test_watchdog wcet_lib m)
+    target_link_libraries(test_watchdog wcet_lib m actuators_lib)
     add_test(NAME watchdog_test COMMAND test_watchdog)
 
     # PR-17 gate: Momentum Dump — init, degenerate B guard, cross-product accuracy,
@@ -565,16 +565,6 @@ if(NOT PICO_BUILD)
     target_include_directories(test_closed_loop PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
     target_link_libraries(test_closed_loop m)
     add_test(NAME closed_loop_test COMMAND test_closed_loop)
-
-    # PR-26: Event logger flush test (T-LOG-01a..d).
-    # flash_backend_stub.c is intentionally excluded so the test can supply
-    # its own strong-symbol override of flash_backend_flush().
-    add_executable(test_event_logger
-        test_event_logger.c
-        ../../src/core/event_logger.c
-    )
-    target_include_directories(test_event_logger PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
-    add_test(NAME event_logger_test COMMAND test_event_logger)
 
     # PR-xx: Payload task JPEG size regression test.
     # Compiles payload_task.c directly with strong-symbol stubs for all
@@ -860,4 +850,40 @@ if(NOT PICO_BUILD)
         ${CMAKE_CURRENT_SOURCE_DIR}/../../include
     )
     add_test(NAME host_temp_test COMMAND test_host_temp)
+
+    # Option A pin map guard + actuator output layer + SAFE wiring tests
+    add_executable(test_pin_map
+        test_pin_map.c
+    )
+    target_include_directories(test_pin_map PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../config
+    )
+    add_test(NAME pin_map_test COMMAND test_pin_map)
+
+    add_executable(test_actuator_output
+        test_actuator_output.c
+        ../../src/actuators/actuator_output.c
+    )
+    target_include_directories(test_actuator_output PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../config
+    )
+    target_link_libraries(test_actuator_output m)
+    add_test(NAME actuator_output_test COMMAND test_actuator_output)
+
+    add_executable(test_safety_wiring
+        test_safety_wiring.c
+        ../../src/services/fmm/flight_mode_manager.c
+        ../../src/core/data_layer.c
+        ../../src/core/system_state.c
+        ../../src/control/quaternion.c
+        ../../src/actuators/actuator_output.c
+    )
+    target_include_directories(test_safety_wiring PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../config
+    )
+    target_link_libraries(test_safety_wiring m)
+    add_test(NAME safety_wiring_test COMMAND test_safety_wiring)
 endif()

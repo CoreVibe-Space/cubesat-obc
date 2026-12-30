@@ -27,9 +27,9 @@ extern "C"
    * @brief Initialise the SPI0 shared payload bus (idempotent).
    *
    * Configures spi0 at SPI0_BAUD_RATE_INIT (1 MHz), sets SPI0_MISO_PIN,
-   * SPI0_SCK_PIN, and SPI0_MOSI_PIN to SPI function, and pulls all chip
-   * select GPIOs (SPI_CS_MAG_PIN, SPI_CS_FLASH_PIN, SPI_CS_CAM_PIN)
-   * high (inactive).
+   * SPI0_SCK_PIN, and SPI0_MOSI_PIN to SPI function, and pulls the active
+   * chip select (SPI_CS_FLASH_PIN) high (inactive). Descoped RM3100/camera
+   * chip selects are not initialised (Option A reassigned their GPIOs).
    *
    * Safe to call from multiple drivers: only the first call performs
    * hardware initialisation; subsequent calls return immediately.
