@@ -248,14 +248,16 @@ static void test_post_fail_then_ground_override(void)
 
   flight_mode_manager_init(); /* back to BOOT */
   /* Force to SAFE (simulate the fault chain) */
-  fmm_request_transition(FM_SAFE);
+  CHECK(fmm_request_transition(FM_SAFE) == FMM_OK,
+        "T-DEPLOY-02 step 2: BOOT->SAFE must succeed");
   mode = data_layer_get_flight_mode();
   CHECK(mode == FM_SAFE, "T-DEPLOY-02 step 2: mode must be FM_SAFE after force");
 
   /* ---- Step 3: DEPLOY from SAFE must succeed (ground override) ---- */
   /* Age the SAFE entry tick so the 5 s minimum dwell is satisfied. */
   data_layer_set_mode_entry_tick((uint32_t)(xTaskGetTickCount() - 5000u));
-  fmm_request_transition(FM_DETUMBLE);
+  CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_OK,
+        "T-DEPLOY-02 step 3: SAFE->DETUMBLE must succeed");
   mode = data_layer_get_flight_mode();
   CHECK(mode == FM_DETUMBLE, "T-DEPLOY-02 step 3: DEPLOY from SAFE must transition to DETUMBLE");
 

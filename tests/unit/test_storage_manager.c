@@ -99,11 +99,13 @@ void test_mkdir_logs_failure(void) {
     TEST_ASSERT_EQUAL_INT(0, chmod(".", 0555));
     /* mkdir("LOGS") will fail with EACCES, errno != EEXIST -> perror called */
     storage_status_t st = storage_init();
-    chmod(".", 0755);
+    /* Coverity CID 1663936: check the restore chmod return value too, so
+     * the test working directory is always writable again. */
+    TEST_ASSERT_EQUAL_INT(0, chmod(".", 0755));
     /* storage_init still returns OK (the perror is non-fatal) */
     TEST_ASSERT_EQUAL_INT(STORAGE_OK, st);
     /* Clean up LOGS/IMAGES for subsequent tests */
-    system("rm -rf LOGS IMAGES");
+    TEST_ASSERT_EQUAL_INT(0, system("rm -rf LOGS IMAGES"));
 }
 
 int main(void) {

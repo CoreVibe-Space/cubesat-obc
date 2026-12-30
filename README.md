@@ -12,9 +12,9 @@ host-testable test suite.
 > Many legacy ECSS documents predate the current technical audit and contain
 > known contradictions with the code; see [docs/README.md](docs/README.md).
 >
-> Active development branch: `dev`. Latest tagged release `v0.36.0` (2026-12-27);
-> release candidate `v0.37.0` (2026-12-29) is prepared from `dev` on
-> `release/v0.37.0` for merge into `main`.
+> Active development branch: `dev`. Latest tagged release `v0.37.0` (2026-12-29);
+> release candidate `v0.37.1` (2026-12-29) is prepared from `dev` on
+> `release/v0.37.1` for merge into `main`.
 
 **License:** MIT — see [LICENSE](LICENSE).  
 **Target:** Raspberry Pi Pico 2W / RP2350 (Cortex-M33).  
@@ -91,10 +91,11 @@ pending bench validation):
   520 KB device; two 128 KB static payload image buffers are the main
   contributors (payload/camera descoped from current baseline).
 - **Battery voltage** is read from the GPIO26/ADC0 divider (`100k/100k +
-  100nF`, field-calibrated factor 2.12) when the reading falls inside the
-  2.5–4.35 V 1S window, with fallback to the INA219 0x40 system-bus voltage
-  otherwise (`eps_hal.c`; `adc_init()` runs on the first EPS tick). Validated
-  on a charged 1S cell (`battery_mv` 3.96 V, `obc_battery_soc` 76 %).
+  100nF`, field-calibrated factor 2.08, 2026-12-29) when the reading falls
+  inside the 2.5–4.35 V 1S window, with fallback to the INA219 0x40
+  system-bus voltage otherwise (`eps_hal.c`; `adc_init()` runs on the first
+  EPS tick). Calibrated with the battery at rest (USB powered, charger off)
+  against a DMM at the cell (3.96 V, divider feed 3.95 V, raw 2360).
 - **SD/FatFs storage path** is a placeholder and shares the W25Q64 chip-select;
   use W25Q64 storage directly.
 - **External watchdog TPS3431** is not installed; only the RP2350 internal

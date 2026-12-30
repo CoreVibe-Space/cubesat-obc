@@ -487,7 +487,7 @@ static void test_log_payload_format(void)
   reset_mock();
 
   force_mode(FM_BOOT);
-  fmm_request_transition(FM_DETUMBLE);
+  CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_OK, "BOOT->DETUMBLE must be OK");
   CHECK(g_mock_call_count == 1u, "log_event must be called once");
   CHECK(g_mock_payload_len == 2u, "payload must be 2 bytes (old, new)");
   CHECK(g_mock_payload[0] == (uint8_t)FM_BOOT, "payload[0] must be old mode (FM_BOOT)");
@@ -505,7 +505,7 @@ static void test_no_log_on_same_mode(void)
   reset_mock();
 
   force_mode(FM_NOMINAL);
-  fmm_request_transition(FM_NOMINAL);
+  CHECK(fmm_request_transition(FM_NOMINAL) == FMM_OK, "same-mode request must be OK");
   CHECK(g_mock_call_count == 0u, "same-mode request must NOT call log_event");
 
   printf("test_no_log_on_same_mode: OK\n");
@@ -522,7 +522,7 @@ static void test_mode_entry_tick_updates(void)
   /* Before any transition, tick should be 0 (set by force_mode's init) */
   uint32_t tick_before = data_layer_get_mode_entry_tick();
 
-  fmm_request_transition(FM_DETUMBLE);
+  CHECK(fmm_request_transition(FM_DETUMBLE) == FMM_OK, "BOOT->DETUMBLE must be OK");
   uint32_t tick_after = data_layer_get_mode_entry_tick();
 
   /* On host build xTaskGetTickCount() is stubbed to return 0,

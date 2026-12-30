@@ -21,15 +21,12 @@
 
 static int g_failures = 0;
 
+/* Approved pin values are compile-time constants, so enforce the equality
+ * guard at compile time.  A runtime comparison of two constants is reported by
+ * Coverity as CONSTANT_EXPRESSION_RESULT (CID 1696490), and volatile locals do
+ * not prevent that. */
 #define CHECK_EQ(label, got, want)                                                                 \
-  do                                                                                               \
-  {                                                                                                \
-    if ((int)(got) != (int)(want))                                                                 \
-    {                                                                                              \
-      printf("  FAIL %s: got %d, want %d\n", (label), (int)(got), (int)(want));                    \
-      g_failures++;                                                                                \
-    }                                                                                              \
-  } while (0)
+  _Static_assert((int)(got) == (int)(want), "pin map mismatch: " label)
 
 #define CHECK_UNIQUE(label, value)                                                                 \
   do                                                                                               \

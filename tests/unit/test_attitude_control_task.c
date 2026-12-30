@@ -74,7 +74,13 @@ void attitude_ctrl_update(attitude_ctrl_t *ac, const float target[3], const floa
 
 void attitude_dynamics_init(attitude_dyn_t *ad)
 {
-  (void)ad;
+  /* Mirror the real init so *ad is never left uninitialised (Coverity
+   * CID 1664025/1664026: the previous no-op stub made whole-program
+   * analysis treat attitude_dyn_t as uninitialised in test_dynamics). */
+  memset(ad, 0, sizeof(*ad));
+  ad->inertia[0] = 0.01f;
+  ad->inertia[1] = 0.01f;
+  ad->inertia[2] = 0.005f;
 }
 
 void attitude_dynamics_step(attitude_dyn_t *ad, const float torque[3], float dt)
