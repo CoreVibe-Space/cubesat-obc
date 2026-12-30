@@ -1,7 +1,7 @@
 # Security MVP v1 — Scope, Threat Model and Cross-Project Plan
 
 **Status:** Draft S0 (scope approval pending; implementation starts in S1)
-**Repositories:** `LucasMed/cubesat-obc` (OBC firmware, bootloader, protocol
+**Repositories:** `CoreVibe-Space/cubesat-obc` (OBC firmware, bootloader, protocol
 contract), `CoreVibe-Space/cubesat-project` (ground station, bridge,
 dashboard, HIL/sim), local `cubesat-hil` / `cubesat-sim` harnesses.
 
@@ -109,15 +109,15 @@ version, update the shared vectors, and update both implementations.
 
 | Component | Repository | Owner of |
 | --- | --- | --- |
-| `SECURE_LINK_V1` spec + vectors | `LucasMed/cubesat-obc` | Contract, test-vector regeneration |
-| CSP/KISS link + SL1 + command registry + OTA/bootloader | `LucasMed/cubesat-obc` | OBC implementation, host tests |
+| `SECURE_LINK_V1` spec + vectors | `CoreVibe-Space/cubesat-obc` | Contract, test-vector regeneration |
+| CSP/KISS link + SL1 + command registry + OTA/bootloader | `CoreVibe-Space/cubesat-obc` | OBC implementation, host tests |
 | Ground station framing/AEAD, keystore, dashboard fields | `CoreVibe-Space/cubesat-project` | GS implementation + pytest using the shared vectors |
 | HIL bench scenarios/evidence | `cubesat-hil` (local, path referenced from umbrella issue) | HIL runs |
 | Simulator framing/telemetry model | `cubesat-sim` (local) | Compatibility if protocol changes affect it |
 
 Coordination mechanics:
 
-- One umbrella issue in `LucasMed/cubesat-obc` (“Secure link + signed OTA
+- One umbrella issue in `CoreVibe-Space/cubesat-obc` (“Secure link + signed OTA
   v1”) with child issues per component and a shared milestone `secure-link-v1`.
   Each child issue links the exact spec commit and the shared vector file.
 - PRs cross-reference: `Closes #N` locally and `Refs <repo>#N` for the peer.
