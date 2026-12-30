@@ -13,7 +13,14 @@ and why. When upstream merges the fixes, the patch can simply be removed.
 
 | File | Description |
 |------|-------------|
-| `libcsp/0001-linux-posix-compat.patch` | Adds `csp_hooks.c` to the POSIX arch (missing weak-symbol implementations of `csp_memfree_hook`, `csp_ps_hook`, `csp_reboot_hook`, `csp_shutdown_hook`), and several minor fixes to make libcsp build cleanly on Linux with GCC. |
+| `libcsp/0001-linux-posix-compat.patch` | Adds `csp_hooks.c` to the POSIX arch (missing weak-symbol implementations of `csp_memfree_hook`, `csp_ps_hook`, `csp_reboot_hook`, `csp_shutdown_hook`), and several minor fixes to make libcsp build cleanly on Linux with GCC. Keeps `<sys/reboot.h>` included on Linux for `reboot()` (required with GCC 15). |
+| `libcsp/0002-cross-compile-arch-fix.patch` | Excludes cross-compiling targets (e.g. Pico, `CMAKE_SYSTEM_NAME=PICO`) from libcsp's POSIX arch detection so the RP2350 cross-build does not pull in POSIX headers. |
+
+## pico-sdk
+
+| File | Description |
+|------|-------------|
+| `pico-sdk/0001-rp2350-irq-clear-stub.patch` | Adds an RP2350 (`PICO_RP2350` / `__ARM_ARCH_8M_MAIN__`) branch to `irq_clear()` in `hardware_irq` so the SDK compiles with the project's RP2350 build configuration. |
 
 ## Applying manually
 

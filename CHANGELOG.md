@@ -7,8 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.0] — 2026-12-27 — Baseline Audit, ECSS Cycle Completion & Hardware-Verified EPS
+
 ### Added
 - **EPS battery ADC read with INA219 fallback**: `eps_hal_read()` now reads the GPIO26/ADC0 divider (field-calibrated factor 2.12, accepted in the 2.5–4.35 V 1S window) and falls back to the INA219 0x40 system-bus voltage outside it; `adc_init()` runs on the first EPS tick. Validated on a charged 1S cell: `battery_mv` 3.96 V, `obc_battery_soc` 76 %, mode NOMINAL (2026-12-27).
+- **Safety guards**: FR-19 GPS→RTC sync ±500 ms delta guard (3 s cold-start threshold); momentum-dump threshold guard (`MOMENTUM_DUMP_THRESHOLD = 0.335`) wired into `attitude_control_task`; atomic multi-line UART command output; QMC5883L clone detection (ID register + register-map fingerprint, warns and accepts).
+- **EKF NaN/INF sanity check and recovery**; attitude dynamics rates clamping.
+- **Hardware watchdog on RP2350**: watchdog tick generator started before enabling WDT, `pause_on_debug=false` for single-core operation; cppcheck/static-analysis cleanups.
+- **Bootloader hardening**: reset-cause detection, unified `BootStatus_t` SRAM protocol, `fsw_confirmed` support, supervised watchdog, UART debug output, and flash boot-log ring buffer.
+- **Host test coverage 90.0 %** (was 86.3 %); **72/72 CTest tests** passing.
+- **ECSS review cycle completed** (SRR→PDR→CDR→TRR→AR→FRR closed; GO with waivers W-001 environmental testing and W-002 FRR) and `docs/project/BASELINE_STATUS.md` published as the authoritative as-built baseline.
+- **Meteorological station proposal** (`PROP-001`) and future payloads directory.
+
+### Fixed
+- **12 Coverity findings** (2 High in production code, 10 in tests).
+- **GS MCU binary-frame resync**: `examples/arduino_ground_station` resets a partial frame and text buffer after 20 ms of quiet line so a reset or byte loss mid-frame realigns on the next sync word instead of looping on `[CRC FAIL]`.
+- **GS MCU POWER_TEST/SOLAR_TEST responses**: formatted `POWER:`/`SOLAR:` replies now keep the `[CMD] ` prefix so the HIL capture and dashboard display the V/I/P values.
+- **EPS ADC startup**: the first divider read initializes the ADC (`adc_init`) so the 1S cell reading is available from the first EPS tick instead of showing the 7600 mV placeholder until the sensor task initializes the ADC.
+- **CI `coverity-scan` under GCC 15**: restored `<sys/reboot.h>` in the libcsp POSIX patch so `reboot()` is declared (`implicit-function-declaration` is an error on GCC 15).
+
+### Changed
+- **CI CodeQL job** runs on public repositories, or on a private repository when the `ENABLE_CODEQL` repository variable is `true` (code scanning requires GitHub Advanced Security on private repos).
+
+### Documentation
+- ECSS design/safety/test-plan/verification documents updated with CDR/TRR/AR gate evidence, HIL results, waiver records and the completed review cycle.
+- `docs/project/BASELINE_STATUS.md` added (repository state, hardware observations, approved pin map and SAFE MODE policy, verification status).
+
+## [0.35.0] — 2026-07-02 — Core Modules Refactor
+
+### Added
 - **Memory map documentation**: `docs/dev/MEMORY_MAP.md` — complete RP2350 flash (4 MB XIP) and SRAM (520 KB) layout, boot metadata format (`boot_meta_t`, `slot_metadata_t`), FreeRTOS heap/stack config, boot flow diagram with POST codes
 - **POST code diagnostic table**: Documented SRAM-based POST codes (`0x20040000`) for boot failure diagnosis without serial console
 - **I2C mutex protection**: FreeRTOS mutex added to I2C0 (`pico_i2c.c`) and I2C1 (`camera_driver.c`) following the existing SPI mutex pattern. Prevents contention between SensorReadTask (10 Hz) and CommandTask (on-demand). (commit `63d563c`)
@@ -20,9 +47,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **deploy_monitor.c missing `#include <stdio.h>`**: Pre-existing CI failure in pico-build stage (unrelated to FM_PAYLOAD work). (commit `bd4a8b0`)
-- **GS MCU binary-frame resync**: `examples/arduino_ground_station` resets a partial frame and text buffer after 20 ms of quiet line so a reset or byte loss mid-frame realigns on the next sync word instead of looping on `[CRC FAIL]`.
-- **GS MCU POWER_TEST/SOLAR_TEST responses**: formatted `POWER:`/`SOLAR:` replies now keep the `[CMD] ` prefix so the HIL capture and dashboard display the V/I/P values.
-- **EPS ADC startup**: the first divider read initializes the ADC (`adc_init`) so the 1S cell reading is available from the first EPS tick instead of showing the 7600 mV placeholder until the sensor task initializes the ADC.
 
 ### Changed
 - **Build guide**: Updated for CI pipeline (`pico_ci.sh` with 9 stages), bootloader build, combined UF2 generation, AddressSanitizer/UBSan, emulation smoke-test, GCC 15 known issue; test count corrected to 29
@@ -80,7 +104,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [0.33.0] — 2026-06-20 — ISR-Safe fmm_force_safe & Test Coverage Expansion
 ## [0.33.0] — 2026-06-20 — ISR-Safe fmm_force_safe & Test Coverage Expansion
 
 ### Added

@@ -174,16 +174,40 @@ analyze() {
   local cov_format="${COV}/cov-format-errors"
   local cov_emit="${COV}/cov-emit-commit"
   local cov_defects="${COV}/cov-defect-log"
+  local cov_make_library="${COV}/cov-make-library"
+  local model_source="${REPO_ROOT}/coverity/modeling_file.c"
+  local model_file="${ARTIFACTS}/user_models.xmldb"
+  local model_args=()
+
+  # Build the user modeling library when cov-make-library is available.
+  # coverity/modeling_file.c overrides derived models for host stubs that
+  # report success without filling their output buffers (false UNINIT).
+  if [[ -f "$model_source" && -x "$cov_make_library" ]]; then
+    rm -f "$model_file"
+    if "$cov_make_library" \
+         --output-file "$model_file" \
+         "$model_source" \
+         2>&1 | tee "$ARTIFACTS/coverity_model.log"; then
+      model_args=(--model-file "$model_file")
+      info "Modeling file: $model_source -> $model_file"
+    else
+      info "cov-make-library failed — continuing without user models"
+    fi
+  else
+    info "cov-make-library not available — continuing without user models"
+  fi
 
   # Analyze
   # --dir: intermediate directory from cov-build
   # --strip-path: strip repository root from paths in output
   # --quiet: minimal output unless issues found
   # --local: don't connect to Coverity Scan (generate local report)
+  # --model-file: user modeling library (when built above)
   "$cov_analyze" \
     --dir "$ARTIFACTS/cov-int" \
     --strip-path "$REPO_ROOT" \
     --quiet \
+    ${model_args[@]+"${model_args[@]}"} \
     2>&1 | tee "$ARTIFACTS/coverity_analyze.log"
 
   local rc=$?

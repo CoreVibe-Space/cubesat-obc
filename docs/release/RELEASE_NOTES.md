@@ -1,6 +1,6 @@
 # Release Notes
 
-**Last Updated**: 2026-07-02
+**Last Updated**: 2026-12-27
 
 ---
 
@@ -322,38 +322,10 @@ pinning is gated on HW stability and is tracked for v1.0.0.
 
 ---
 
-## Current Unreleased Work (2026-07-02)
-
-**Status**: 🔄 In Development  
-**Branch**: `dev`
-
-### Highlights
-- **I2C mutex protection**: FreeRTOS mutex added to I2C0 (`pico_i2c.c`) and I2C1 (`camera_driver.c`) following the existing SPI mutex pattern — prevents contention between SensorReadTask (10 Hz) and CommandTask (on-demand)
-- **`image_count` tracking**: `payload_manager_increment_image_count()` API called after successful image storage, replacing placeholder zero with real counter; T-PLD-INT-04 integration test verifies start/increment behaviour
-- **GPIO21 hardware validation**: Verified on real OBC hardware — HIGH in FM_PAYLOAD (mode=5), LOW in FM_NOMINAL (mode=3); rail enable/disable confirmed, heap stable at ~39 KB
-
-### Bug Fixes
-- **RESETGPS COLD fix**: Off-by-one error in text parser — `cmd+9` now correctly points to "COLD" (was `cmd+8`); `gps_cold_start()` was unreachable
-- **BH1750_TEST5C fix**: Off-by-one in address parsing — `cmd[11]` now correctly checks '5' (was `cmd[12]`); `addr=0x5C` branch was unreachable
-- **deploy_monitor.c**: Added missing `#include <stdio.h>` — pre-existing CI failure in pico-build stage
-
-### Components
-| Component | Status |
-|-----------|--------|
-| I2C Mutex Protection | ✅ I2C0 + I2C1 contention-free |
-| image_count Tracking | ✅ `payload_manager_increment_image_count()` |
-| T-PLD-INT-04 Integration Test | ✅ image_count start→1→2 verified |
-| RESETGPS COLD Fix | ✅ Off-by-one corrected |
-| BH1750_TEST5C Fix | ✅ Off-by-one corrected |
-| deploy_monitor CI Fix | ✅ `#include <stdio.h>` added |
-| GPIO21 HW Validation | ✅ Verified on OBC hardware |
-
----
-
 ## v0.35.0 — Core Modules Refactor (2026-07-02)
 
-**Status**: ✅ Released  
-**Branch**: `main`
+**Status**: 📄 Documented snapshot (untagged; first tagged release is v0.36.0)  
+**Branch**: `dev`
 
 ### Highlights
 - **CRC-32 unification**: 3 inline copies (post.c, w25q64.c, flash_backend.c) consolidated into shared `src/lib/crc32.c` + `include/crc32.h` — single source of truth, zero behaviour change
@@ -370,6 +342,14 @@ pinning is gated on HW stability and is tracked for v1.0.0.
 | Telemetry Task Split | ✅ 3 packet-building functions |
 | Command Dispatch Table | ✅ 30-entry table, 615→10 lines |
 | Regression Tests | ✅ 68/68 passing |
+
+### Additional Changes (2026-07-02)
+- **I2C mutex protection**: FreeRTOS mutex added to I2C0 (`pico_i2c.c`) and I2C1 (`camera_driver.c`) — prevents contention between SensorReadTask (10 Hz) and CommandTask (on-demand)
+- **`image_count` tracking**: `payload_manager_increment_image_count()` API called after successful image storage, replacing placeholder zero with real counter; T-PLD-INT-04 integration test verifies start/increment behaviour
+- **GPIO21 hardware validation**: Verified on real OBC hardware — HIGH in FM_PAYLOAD (mode=5), LOW in FM_NOMINAL (mode=3); rail enable/disable confirmed, heap stable at ~39 KB
+- **RESETGPS COLD fix**: Off-by-one in text parser (`cmd+9`, was `cmd+8`); `gps_cold_start()` was unreachable
+- **BH1750_TEST5C fix**: Off-by-one in address parsing (`cmd[11]`, was `cmd[12]`); `addr=0x5C` branch was unreachable
+- **deploy_monitor.c**: Added missing `#include <stdio.h>` — pre-existing CI failure in pico-build stage
 
 ---
 
@@ -397,6 +377,33 @@ pinning is gated on HW stability and is tracked for v1.0.0.
 | Combined UF2 Build | ✅ Bootloader + firmware merge |
 | EPS HAL / HealthMonitor Fix | ✅ INA219 bus voltage instead of ADC0 |
 | Test Suite | ✅ 72/72 passing |
+
+---
+
+## v0.36.0 — Baseline Audit, ECSS Cycle & Hardware-Verified EPS (2026-12-27)
+
+**Status**: ✅ Released  
+**Branch**: `main`  
+**Tag**: `v0.36.0`
+
+### Highlights
+- **EPS battery ADC read with INA219 fallback**: `eps_hal_read()` reads the GPIO26/ADC0 divider (calibrated factor 2.12, 2.5–4.35 V 1S window) with INA219 0x40 fallback; validated on a charged 1S cell (3.96 V, 76 % SoC, NOMINAL)
+- **Safety and robustness**: FR-19 GPS→RTC ±500 ms delta guard; momentum-dump threshold guard (`MOMENTUM_DUMP_THRESHOLD`); atomic multi-line UART command output; QMC5883L clone detection (warn + accept); EKF NaN/INF recovery; attitude rate clamping; RP2350 hardware watchdog fixes; 12 Coverity findings fixed (2 High in production)
+- **Bootloader hardening**: reset-cause detection, unified `BootStatus_t` SRAM protocol, `fsw_confirmed`, supervised watchdog, UART debug and flash boot-log ring buffer
+- **Host test coverage 90.0 %** (was 86.3 %); **72/72 CTest tests** passing
+- **ECSS review cycle completed**: SRR→PDR→CDR→TRR→AR→FRR closed (GO; waivers W-001 environmental, W-002 FRR); `docs/project/BASELINE_STATUS.md` is the authoritative as-built baseline
+- **Ground station fixes**: binary-frame resync after mid-frame reset; `POWER:`/`SOLAR:` replies keep the `[CMD] ` prefix
+- **CI**: libcsp POSIX patch restores `<sys/reboot.h>` (GCC 15 `coverity-scan`); CodeQL job gated to public repos or `ENABLE_CODEQL=true`
+
+### Components
+| Component | Status |
+|-----------|--------|
+| EPS Battery ADC0 | ✅ Validated on 1S cell (3.96 V / 76 % SoC) |
+| Safety Guards (FR-19, momentum, UART atomic, QMC clone) | ✅ Implemented and tested |
+| Bootloader Hardening | ✅ Reset cause, BootStatus, fsw_confirmed, boot log |
+| Host Test Suite | ✅ 72/72 passing, 90.0 % line coverage |
+| ECSS Documentation Cycle | ✅ SRR→FRR closed, waivers W-001/W-002 |
+| CI | ✅ host build/test/static + coverity-scan green |
 
 ---
 

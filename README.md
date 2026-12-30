@@ -6,14 +6,14 @@ control (7-state quaternion EKF, LQR/PID), flight-mode and fault management,
 telemetry/commands, sensor drivers, storage, a dual-slot bootloader and a
 host-testable test suite.
 
-> **Status (2026-12-22): engineering prototype — not flight-validated.**
+> **Status (2026-12-27): engineering prototype — not flight-validated.**
 > The authoritative current baseline is
 > [docs/project/BASELINE_STATUS.md](docs/project/BASELINE_STATUS.md).
 > Many legacy ECSS documents predate the current technical audit and contain
 > known contradictions with the code; see [docs/README.md](docs/README.md).
 >
-> Active development branch: `dev` (commit `8e4efd8`, 2026-07-23).
-> `main` is currently an outdated skeleton and no Git tags/releases exist yet.
+> Active development branch: `dev`. First tagged release `v0.36.0` (2026-12-27)
+> tracks `main` and matches `dev` at the release commit.
 
 **License:** MIT — see [LICENSE](LICENSE).  
 **Target:** Raspberry Pi Pico 2W / RP2350 (Cortex-M33).  
@@ -276,7 +276,7 @@ mechanical/     Enclosure/scad sources
 - **Telemetry protocol:** [docs/telemetry/PROTOCOL.md](docs/telemetry/PROTOCOL.md)
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Code of conduct:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
-- **Changelog:** [CHANGELOG.md](CHANGELOG.md) (historical; no Git tags yet)
+- **Changelog:** [CHANGELOG.md](CHANGELOG.md) (releases tagged from v0.36.0; earlier entries are historical)
 - **License:** [LICENSE](LICENSE) (MIT)
 
 ## Contributing

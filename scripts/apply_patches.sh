@@ -36,5 +36,6 @@ apply_patches_to() {
 }
 
 apply_patches_to "third_party/libcsp" "libcsp"
+apply_patches_to "third_party/pico-sdk" "pico-sdk"
 
 echo "✓ Patches applied."
