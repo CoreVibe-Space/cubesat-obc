@@ -19,6 +19,7 @@
 #include "mag_calib.h"
 #include "payload_task.h"
 #include "post.h"
+#include "secure_link.h"
 #include "sht31.h"
 #include "sun_sensor.h"
 #include "task.h"
@@ -32,6 +33,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+
+/* libcsp only routes/binds ports <= CSP_PORT_MAX_BIND (set in the top-level
+ * CMakeLists). SECURE_LINK_V1 fixes the command port at 20; a smaller table
+ * makes csp_bind(20) fail and silently drops every SL1 command. */
+_Static_assert(COMMAND_PORT <= CSP_PORT_MAX_BIND, "CSP_PORT_MAX_BIND must cover COMMAND_PORT (20)");
 
 /*
  * When compiling the unit‑test variant we want command_task.c to call
@@ -59,6 +65,7 @@
   #include "hardware/watchdog.h"
   #include "pico/stdlib.h"
   #include "pico_pins.h"
+  #include "uart_rx_demux.h"
 #endif
 
 /* ================================================================ *
@@ -874,39 +881,179 @@ static void cmd_deploy(const char *cmd)
   }
 }
 
-/* ── UART listener (unchanged) ────────────────────────────────── */
+#endif /* PICO_BUILD */
 
-static void uart1_listen(void)
+/* ------------------------------------------------------------------ */
+/* CSP command registry: payload bounds and authorization level        */
+/* ------------------------------------------------------------------ */
+
+typedef enum
 {
-  static char buffer[64];
-  static int pos = 0;
+  CMD_ACCESS_PUBLIC = 0,       /**< Informational/read-only, no auth needed */
+  CMD_ACCESS_AUTHENTICATED = 1 /**< Requires an SL1-authenticated session   */
+} command_access_t;
 
-  while (uart_is_readable(uart1))
+typedef struct
+{
+  uint8_t cmd_id;
+  const char *name;
+  uint16_t min_len; /**< Minimum packet->length (cmd_id included)        */
+  uint16_t max_len; /**< Maximum packet->length (cmd_id included)        */
+  command_access_t access;
+} command_desc_t;
+
+static const command_desc_t s_csp_commands[] = {
+    {CMD_ECHO, "ECHO", 1, 255, CMD_ACCESS_PUBLIC},
+    {CMD_REBOOT, "REBOOT", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_SET_MODE, "SET_MODE", 2, 2, CMD_ACCESS_AUTHENTICATED},
+    {CMD_PAYLOAD_CAPTURE, "PAYLOAD_CAPTURE", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_GPS_STATUS, "GPS_STATUS", 1, 1, CMD_ACCESS_PUBLIC},
+    {CMD_STATUS, "STATUS", 1, 1, CMD_ACCESS_PUBLIC},
+    {CMD_FAULT_LIST, "FAULT_LIST", 1, 1, CMD_ACCESS_PUBLIC},
+    {CMD_TELEMETRY_REQ, "TELEMETRY_REQ", 1, 1, CMD_ACCESS_PUBLIC},
+    {CMD_LOG_DUMP, "LOG_DUMP", 2, 2, CMD_ACCESS_AUTHENTICATED},
+    {CMD_SENSOR_RESET, "SENSOR_RESET", 2, 2, CMD_ACCESS_AUTHENTICATED},
+    {CMD_GPS_RESET_STATS, "GPS_RESET_STATS", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_TELEMETRY_DUMP, "TELEMETRY_DUMP", 1, 5, CMD_ACCESS_AUTHENTICATED},
+    {CMD_DEPLOY, "DEPLOY", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_FW_UPLOAD_START, "FW_UPLOAD_START", 1 + sizeof(fw_upload_start_req_t),
+     1 + sizeof(fw_upload_start_req_t), CMD_ACCESS_AUTHENTICATED},
+    {CMD_FW_UPLOAD_CHUNK, "FW_UPLOAD_CHUNK", 1 + sizeof(uint32_t) + 1,
+     1 + sizeof(uint32_t) + FW_UPLOAD_CHUNK_SIZE, CMD_ACCESS_AUTHENTICATED},
+    {CMD_FW_UPLOAD_VERIFY, "FW_UPLOAD_VERIFY", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_FW_UPLOAD_COMMIT, "FW_UPLOAD_COMMIT", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_FW_UPLOAD_ABORT, "FW_UPLOAD_ABORT", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_FW_BOOT_INFO, "FW_BOOT_INFO", 1, 1, CMD_ACCESS_PUBLIC},
+};
+
+#define CSP_COMMAND_COUNT (sizeof(s_csp_commands) / sizeof(s_csp_commands[0]))
+
+static const command_desc_t *find_csp_command(uint8_t cmd_id)
+{
+  for (size_t i = 0; i < CSP_COMMAND_COUNT; i++)
   {
-    char c = uart_getc(uart1);
-
-    if (c == '\r' || c == '\n')
+    if (s_csp_commands[i].cmd_id == cmd_id)
     {
-      if (pos > 0)
-      {
-        buffer[pos] = '\0';
-        process_text_command(buffer);
-        pos = 0;
-      }
-    }
-    else if (c != '\0' && pos < (int)(sizeof(buffer) - 1))
-    {
-      buffer[pos++] = c;
+      return &s_csp_commands[i];
     }
   }
+  return NULL;
 }
-#endif
 
-void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
+static bool csp_command_length_valid(const command_desc_t *desc, uint16_t length)
 {
-  // Check length to ensure we can read cmd_id
-  if (packet->length < 1)
+  if ((length < desc->min_len) || (length > desc->max_len))
   {
+    return false;
+  }
+  /* TELEMETRY_DUMP takes either no payload (len 1) or exactly a 4-byte
+   * start_seq (len 5); truncated intermediate lengths are rejected. */
+  if (desc->cmd_id == CMD_TELEMETRY_DUMP)
+  {
+    return (length == 1u) || (length == (1u + sizeof(uint32_t)));
+  }
+  return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* SL1 command response wrapping and command rate limit                */
+/* ------------------------------------------------------------------ */
+
+static bool s_sl1_reply_encrypted = false;
+
+/* Max 10 accepted commands per 1 s window (SECURE_LINK_V1 §5). */
+#define COMMAND_RATE_LIMIT_WINDOW_MS 1000u
+#define COMMAND_RATE_LIMIT_MAX 10u
+static uint32_t s_rate_window_start_ms = 0u;
+static uint32_t s_rate_count = 0u;
+
+bool command_rate_limit_allow(uint32_t now_ms)
+{
+  if ((s_rate_count == 0u) || ((now_ms - s_rate_window_start_ms) >= COMMAND_RATE_LIMIT_WINDOW_MS))
+  {
+    s_rate_window_start_ms = now_ms;
+    s_rate_count = 0u;
+  }
+  if (s_rate_count >= COMMAND_RATE_LIMIT_MAX)
+  {
+    return false;
+  }
+  s_rate_count++;
+  return true;
+}
+
+void command_rate_limit_reset(void)
+{
+  s_rate_window_start_ms = 0u;
+  s_rate_count = 0u;
+}
+
+static void command_send_response(csp_conn_t *conn, csp_packet_t *packet)
+{
+  if (!s_sl1_reply_encrypted)
+  {
+    csp_send(conn, packet);
+    return;
+  }
+
+  uint8_t env[SECURE_LINK_MAX_ENVELOPE];
+  size_t env_len = 0;
+  secure_link_tx_lock();
+  secure_link_status_t st =
+      secure_link_build_response_envelope(packet->data, packet->length, env, sizeof(env), &env_len);
+  csp_packet_t *out = NULL;
+  if ((st == SECURE_LINK_OK) && (env_len > 0u))
+  {
+    out = csp_buffer_get(env_len);
+    if (out != NULL)
+    {
+      memcpy(out->data, env, env_len);
+      out->length = (uint16_t)env_len;
+    }
+  }
+  secure_link_tx_unlock();
+  csp_buffer_free(packet);
+  if (out != NULL)
+  {
+    csp_send(conn, out);
+  }
+  else
+  {
+    printf("[command_task] SL1 response encrypt failed (%d)\n", (int)st);
+  }
+}
+
+void process_command_packet_authorized(csp_conn_t *conn, csp_packet_t *packet, bool authenticated)
+{
+  if (packet == NULL)
+  {
+    return;
+  }
+  if (packet->length < 1u)
+  {
+    csp_buffer_free(packet);
+    return;
+  }
+
+  const uint8_t cmd_id = packet->data[0];
+  const command_desc_t *desc = find_csp_command(cmd_id);
+  if (desc == NULL)
+  {
+    printf("[command_task] Unknown command id %u. Dropping packet.\n", (unsigned int)cmd_id);
+    csp_buffer_free(packet);
+    return;
+  }
+  if (!csp_command_length_valid(desc, packet->length))
+  {
+    printf("[command_task] Rejected CMD_ID=%u (%s): invalid length %u\n", (unsigned int)cmd_id,
+           desc->name, (unsigned int)packet->length);
+    csp_buffer_free(packet);
+    return;
+  }
+  if ((desc->access == CMD_ACCESS_AUTHENTICATED) && !authenticated)
+  {
+    printf("[command_task] Rejected CMD_ID=%u (%s): authentication required\n",
+           (unsigned int)cmd_id, desc->name);
     csp_buffer_free(packet);
     return;
   }
@@ -920,7 +1067,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
     printf("[command_task] Executing ECHO command (payload '%.*s')\n", packet->length - 1,
            cmd->payload);
     // Echo back the same packet
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;  // csp_send frees the packet or takes ownership
     break;
 
@@ -936,9 +1083,15 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
 
   case CMD_SET_MODE:
   {
-    flight_mode_t new_mode = (flight_mode_t)cmd->payload[0];
-    printf("[command_task] Executing SET_MODE (mode=%d)\n", new_mode);
-    fmm_request_transition(new_mode);
+    const uint8_t mode = cmd->payload[0];
+    if (mode >= (uint8_t)FM_COUNT)
+    {
+      printf("[command_task] SET_MODE rejected: invalid mode=%u\n", (unsigned int)mode);
+      break;
+    }
+    const flight_mode_t new_mode = (flight_mode_t)mode;
+    printf("[command_task] Executing SET_MODE (mode=%d)\n", (int)new_mode);
+    (void)fmm_request_transition(new_mode);
     break;
   }
 
@@ -974,7 +1127,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
 
     memcpy(cmd->payload, &resp, sizeof(resp));
     packet->length = sizeof(resp) + 1;
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
@@ -1021,7 +1174,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
 
     memcpy(cmd->payload, &resp, sizeof(resp));
     packet->length = sizeof(resp) + 1;
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
@@ -1044,7 +1197,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
 
     memcpy(cmd->payload, &faults, count * sizeof(fault_entry_t));
     packet->length = count * sizeof(fault_entry_t) + 1;
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
@@ -1052,12 +1205,12 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
   case CMD_TELEMETRY_REQ:
   {
     printf("[command_task] Executing TELEMETRY_REQ\n");
-    TaskHandle_t h_tlm = xTaskGetHandle("TelemetryTask");
+    TaskHandle_t h_tlm = xTaskGetHandle("Telemetry");
     if (h_tlm != NULL)
     {
       xTaskNotify(h_tlm, 1, eSetBits);
     }
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
@@ -1073,7 +1226,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
     uint8_t resp = count;
     memcpy(cmd->payload, &resp, 1);
     packet->length = 2;
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
@@ -1097,7 +1250,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
     }
     memcpy(cmd->payload, &result, 1);
     packet->length = 2;
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
@@ -1109,7 +1262,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
     uint8_t resp = 1;
     memcpy(cmd->payload, &resp, 1);
     packet->length = 2;
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
@@ -1119,9 +1272,9 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
     printf("[command_task] Executing TELEMETRY_DUMP\n");
 
     uint32_t start_seq = 0;
-    if (packet->length >= 5)
+    if (packet->length == (1u + sizeof(uint32_t)))
     {
-      memcpy(&start_seq, cmd->payload, sizeof(start_seq));
+      memcpy(&start_seq, packet->data + 1, sizeof(start_seq));
     }
 
     telemetry_dump_response_t resp = {0};
@@ -1147,7 +1300,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
      * directly which has CSP_BUFFER_SIZE (256 bytes). */
     memcpy(packet->data, &resp, sizeof(resp));
     packet->length = (uint8_t)(sizeof(resp) + 1);
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
@@ -1162,7 +1315,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
       data_layer_set_deploy_in_progress(true);
     }
     /* Always send a success response (even for no-op) */
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
@@ -1172,37 +1325,32 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
   {
     printf("[command_task] Executing FW_UPLOAD_START\n");
 
-    /* Read request from packet->data (payload[32] too small) */
-    const fw_upload_start_req_t *req = (const fw_upload_start_req_t *)packet->data;
-    uint32_t total_size = req->total_size;
-    uint32_t expected_crc = req->expected_crc;
-    uint8_t target_slot = req->target_slot;
+    /* Payload starts after cmd_id (payload[32] too small for the request). */
+    fw_upload_start_req_t req;
+    memcpy(&req, packet->data + 1, sizeof(req));
 
-    int ret = fw_upload_start(total_size, expected_crc, target_slot);
+    int ret = fw_upload_start(req.total_size, req.expected_crc, req.target_slot);
     packet->length = 2; /* cmd_id + result byte */
     packet->data[1] = (ret == 0) ? 0 : (uint8_t)(-ret);
 
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
 
   case CMD_FW_UPLOAD_CHUNK:
   {
-    /* Chunk data is in packet->data (larger than payload[32]) */
-    const fw_upload_chunk_req_t *chunk = (const fw_upload_chunk_req_t *)packet->data;
-    uint32_t seq = chunk->seq;
-    uint32_t len = packet->length - sizeof(uint32_t) - 1; /* minus seq + cmd_id */
-    if (len > FW_UPLOAD_CHUNK_SIZE)
-    {
-      len = FW_UPLOAD_CHUNK_SIZE;
-    }
+    /* Payload layout: [seq:4][data:1..FW_UPLOAD_CHUNK_SIZE]. Length was
+     * validated by the command registry, so the subtraction cannot underflow. */
+    uint32_t seq = 0;
+    memcpy(&seq, packet->data + 1, sizeof(seq));
+    const uint32_t len = (uint32_t)packet->length - (uint32_t)(1u + sizeof(uint32_t));
 
-    int ret = fw_upload_write_chunk(seq, chunk->data, len);
+    int ret = fw_upload_write_chunk(seq, packet->data + 1 + sizeof(uint32_t), len);
     packet->length = 2;
     packet->data[1] = (ret == 0) ? 0 : (uint8_t)(-ret);
 
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
@@ -1214,7 +1362,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
     packet->length = 2;
     packet->data[1] = (ret == 0) ? 0 : (uint8_t)(-ret);
 
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
@@ -1226,7 +1374,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
     packet->length = 2;
     packet->data[1] = (ret == 0) ? 0 : (uint8_t)(-ret);
 
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
@@ -1238,7 +1386,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
     packet->length = 2;
     packet->data[1] = 0;
 
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
@@ -1275,7 +1423,7 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
     memcpy(packet->data, &resp, sizeof(resp));
     packet->length = (uint8_t)(sizeof(resp) + 1);
 
-    csp_send(conn, packet);
+    command_send_response(conn, packet);
     packet = NULL;
     break;
   }
@@ -1292,6 +1440,11 @@ void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
   }
 }
 
+void process_command_packet(csp_conn_t *conn, csp_packet_t *packet)
+{
+  process_command_packet_authorized(conn, packet, false);
+}
+
 // Command task: listens for incoming commands on COMMAND_PORT
 void vCommandTask(void *pvParameters)
 {
@@ -1302,7 +1455,12 @@ void vCommandTask(void *pvParameters)
 
   // 1. Create socket and bind
   csp_socket_t sock = {0};
-  csp_bind(&sock, COMMAND_PORT);
+  const int bind_res = csp_bind(&sock, COMMAND_PORT);
+  if (bind_res != CSP_ERR_NONE)
+  {
+    printf("[command_task] csp_bind(%d) failed (%d): no CSP commands will be accepted\n",
+           COMMAND_PORT, bind_res);
+  }
 
   // 2. Create backlog queue and listen
   csp_listen(&sock, 5);
@@ -1310,8 +1468,16 @@ void vCommandTask(void *pvParameters)
   while (1)
   {
 #ifdef PICO_BUILD
-    // Check for text commands on UART1 (HC-12)
-    uart1_listen();
+    /* Legacy unauthenticated text commands are a bench-only path while SL1
+     * is not provisioned; once secure_link is ready they are ignored. */
+    if (!secure_link_is_ready())
+    {
+      char text_line[UART_RX_DEMUX_LINE_MAX];
+      while (uart1_text_pop(text_line, sizeof(text_line)))
+      {
+        process_text_command(text_line);
+      }
+    }
 #endif
 
     // 3. Accept a connection
@@ -1325,7 +1491,50 @@ void vCommandTask(void *pvParameters)
     csp_packet_t *packet;
     while ((packet = csp_read(conn, 50)) != NULL)
     {
-      process_command_packet(conn, packet);
+      if (!secure_link_is_ready())
+      {
+        /* Fail closed: no unauthenticated CSP commands without SL1. */
+        csp_buffer_free(packet);
+        continue;
+      }
+
+      uint8_t plain[SECURE_LINK_MAX_PLAINTEXT];
+      size_t plain_len = 0;
+      const uint8_t src = (uint8_t)csp_conn_src(conn);
+      const uint8_t dst = (uint8_t)csp_conn_dst(conn);
+      const uint8_t sport = (uint8_t)csp_conn_sport(conn);
+      const uint8_t dport = (uint8_t)csp_conn_dport(conn);
+      const secure_link_status_t sl_st = secure_link_decrypt_command(
+          packet->data, packet->length, src, dst, sport, dport, plain, sizeof(plain), &plain_len);
+      csp_buffer_free(packet);
+
+      if ((sl_st != SECURE_LINK_OK) || (plain_len < 1u))
+      {
+        printf("[command_task] SL1 command dropped (st=%d)\n", (int)sl_st);
+        secure_link_zeroize(plain, sizeof(plain));
+        continue;
+      }
+
+      if (!command_rate_limit_allow((uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS)))
+      {
+        printf("[command_task] SL1 command rate-limited\n");
+        secure_link_zeroize(plain, sizeof(plain));
+        continue;
+      }
+
+      csp_packet_t *inner = csp_buffer_get(plain_len);
+      if (inner == NULL)
+      {
+        secure_link_zeroize(plain, sizeof(plain));
+        continue;
+      }
+      memcpy(inner->data, plain, plain_len);
+      inner->length = (uint16_t)plain_len;
+      secure_link_zeroize(plain, sizeof(plain));
+
+      s_sl1_reply_encrypted = true;
+      process_command_packet_authorized(conn, inner, true);
+      s_sl1_reply_encrypted = false;
     }
     wcet_task_end(WCET_TASK_COMMAND);
 

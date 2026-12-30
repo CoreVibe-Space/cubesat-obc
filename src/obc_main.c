@@ -34,6 +34,7 @@
 #include "logger.h"
 #include "payload_task.h"
 #include "post.h"
+#include "secure_link.h"
 #include "sensor_read_task.h"
 #include "sht31.h"
 #include "sun_sensor.h"
@@ -137,6 +138,14 @@ static void vStartupTask(void *pvParameters)
   printf("  comm_init...\r\n");
   fflush(stdout);
   comm_init();
+
+  printf("  secure_link_init...\r\n");
+  fflush(stdout);
+  {
+    const secure_link_status_t sl_st = secure_link_init();
+    printf("  SL1: %s\r\n", (sl_st == SECURE_LINK_OK) ? "ready" : "not ready (fail closed)");
+    fflush(stdout);
+  }
 
   printf("  fault_manager_init...\r\n");
   fflush(stdout);

@@ -2,6 +2,7 @@
 
 #include "FreeRTOS.h"
 #include "config.h"
+#include "secure_link.h"
 #include "task.h"
 
 #include <stdio.h>
@@ -180,67 +181,98 @@ static csp_packet_t *telemetry_build_packet(const dl_snapshot_t *snap)
  * Total: 66 bytes @ 9600 baud ≈ 69ms.
  */
 #ifdef PICO_BUILD
-static void telemetry_build_binary_frame(const dl_snapshot_t *snap,
-                                         const csp_telemetry_packet_t *tlm)
+/**
+ * Convert the CSP telemetry fields to the fixed-point 64-byte packet layout
+ * (WITHOUT sending); used by both the SL1 encrypted path and the legacy raw
+ * 0xAA 0x55 fallback.
+ */
+static void telemetry_fill_binary_packet(const dl_snapshot_t *snap,
+                                         const csp_telemetry_packet_t *tlm, telemetry_packet_t *bin)
 {
-  telemetry_packet_t bin;
-  memset(&bin, 0, sizeof(bin));
+  memset(bin, 0, sizeof(*bin));
 
-  /* Convert float/int fields to fixed-point */
-  bin.ts = (uint32_t)tlm->timestamp_ms;
-  bin.rtc = (uint32_t)tlm->rtc_timestamp;
-  bin.mode = (uint8_t)snap->mode;
-  bin.roll = (int16_t)(tlm->attitude[0] * 10.0f);
-  bin.pitch = (int16_t)(tlm->attitude[1] * 10.0f);
-  bin.yaw = (int16_t)(tlm->attitude[2] * 10.0f);
-  bin.temp = (int16_t)(tlm->temp * 10.0f);
-  bin.humidity = (int16_t)(tlm->humidity * 10.0f);
-  bin.lux = (uint16_t)(tlm->lux);
-  bin.gps_lat = (int32_t)(tlm->gps_lat * 10000000.0);
-  bin.gps_lon = (int32_t)(tlm->gps_lon * 10000000.0);
-  bin.gps_alt = (int16_t)(tlm->gps_alt_m);
-  bin.gps_valid = (uint8_t)tlm->gps_valid;
-  bin.gps_sats = (uint8_t)tlm->gps_satellites;
-  bin.bus_mv = (int16_t)(tlm->bus_voltage_mv);
-  bin.bus_ma = (int16_t)((tlm->current_ma < 0) ? -tlm->current_ma : tlm->current_ma);
-  bin.bus_mw = (int16_t)((tlm->power_mw < 0) ? -tlm->power_mw : tlm->power_mw);
-  bin.battery_mv = (int16_t)(tlm->battery_mv);
-  bin.solar_mv = (int16_t)(snap->state.solar_voltage_mv);
-  bin.solar_ma = (int16_t)((snap->state.solar_current_ua < 0)
-                               ? (int16_t)(-(snap->state.solar_current_ua / 1000))
-                               : (int16_t)(snap->state.solar_current_ua / 1000));
-  bin.solar_mw =
+  bin->ts = (uint32_t)tlm->timestamp_ms;
+  bin->rtc = (uint32_t)tlm->rtc_timestamp;
+  bin->mode = (uint8_t)snap->mode;
+  bin->roll = (int16_t)(tlm->attitude[0] * 10.0f);
+  bin->pitch = (int16_t)(tlm->attitude[1] * 10.0f);
+  bin->yaw = (int16_t)(tlm->attitude[2] * 10.0f);
+  bin->temp = (int16_t)(tlm->temp * 10.0f);
+  bin->humidity = (int16_t)(tlm->humidity * 10.0f);
+  bin->lux = (uint16_t)(tlm->lux);
+  bin->gps_lat = (int32_t)(tlm->gps_lat * 10000000.0);
+  bin->gps_lon = (int32_t)(tlm->gps_lon * 10000000.0);
+  bin->gps_alt = (int16_t)(tlm->gps_alt_m);
+  bin->gps_valid = (uint8_t)tlm->gps_valid;
+  bin->gps_sats = (uint8_t)tlm->gps_satellites;
+  bin->bus_mv = (int16_t)(tlm->bus_voltage_mv);
+  bin->bus_ma = (int16_t)((tlm->current_ma < 0) ? -tlm->current_ma : tlm->current_ma);
+  bin->bus_mw = (int16_t)((tlm->power_mw < 0) ? -tlm->power_mw : tlm->power_mw);
+  bin->battery_mv = (int16_t)(tlm->battery_mv);
+  bin->solar_mv = (int16_t)(snap->state.solar_voltage_mv);
+  bin->solar_ma = (int16_t)((snap->state.solar_current_ua < 0)
+                                ? (int16_t)(-(snap->state.solar_current_ua / 1000))
+                                : (int16_t)(snap->state.solar_current_ua / 1000));
+  bin->solar_mw =
       (int16_t)((snap->state.solar_power_uw < 0) ? (int16_t)(-(snap->state.solar_power_uw / 1000))
                                                  : (int16_t)(snap->state.solar_power_uw / 1000));
-  bin.sun_x = (int16_t)(tlm->sun_x * 100.0f);
-  bin.sun_y = (int16_t)(tlm->sun_y * 100.0f);
+  bin->sun_x = (int16_t)(tlm->sun_x * 100.0f);
+  bin->sun_y = (int16_t)(tlm->sun_y * 100.0f);
 
   /* Payload housekeeping (FR-17) */
-  bin.mag_x = (int16_t)(tlm->mag_field[0] * 100.0f);
-  bin.mag_y = (int16_t)(tlm->mag_field[1] * 100.0f);
-  bin.mag_z = (int16_t)(tlm->mag_field[2] * 100.0f);
-  bin.radiation = (uint16_t)(tlm->radiation_dose);
-  bin.image_count = (uint16_t)(tlm->image_count);
-  bin.payload_rail_enabled = (uint8_t)(tlm->payload_rail_enabled);
+  bin->mag_x = (int16_t)(tlm->mag_field[0] * 100.0f);
+  bin->mag_y = (int16_t)(tlm->mag_field[1] * 100.0f);
+  bin->mag_z = (int16_t)(tlm->mag_field[2] * 100.0f);
+  bin->radiation = (uint16_t)(tlm->radiation_dose);
+  bin->image_count = (uint16_t)(tlm->image_count);
+  bin->payload_rail_enabled = (uint8_t)(tlm->payload_rail_enabled);
 
-  bin.flags = (uint8_t)tlm->flags;
-  bin.crc = tlm_crc8((const uint8_t *)&bin, sizeof(bin) - 1);
+  bin->flags = (uint8_t)tlm->flags;
+  bin->crc = tlm_crc8((const uint8_t *)bin, sizeof(*bin) - 1);
 
   printf("[CRC] OBC crc=0x%02X ts=%lu rtc=%lu mode=%d flags=0x%02X bus_mv=%d batt_mv=%d temp=%d\n",
-         bin.crc, (unsigned long)bin.ts, (unsigned long)bin.rtc, bin.mode, bin.flags, bin.bus_mv,
-         bin.battery_mv, bin.temp);
+         bin->crc, (unsigned long)bin->ts, (unsigned long)bin->rtc, bin->mode, bin->flags,
+         bin->bus_mv, bin->battery_mv, bin->temp);
+}
 
-  /* Send sync word + packet in one atomic write
-   *
-   * IMPORTANT: sync[2] and bin[64] MUST be concatenated into a single buffer
-   * so the UART1 lock is acquired once.  Two separate uart1_write_buf calls
-   * would release the lock between them, allowing other tasks (CSP/KISS,
-   * command_task) to interleave data and corrupt the ground-station frame. */
+/** Legacy unauthenticated raw frame (bench fallback before SL1 provisioning). */
+static void telemetry_send_legacy_binary(const telemetry_packet_t *bin)
+{
   uint8_t frame[2 + TLM_PACKET_SIZE];
   frame[0] = TLM_SYNC_BYTE_1;
   frame[1] = TLM_SYNC_BYTE_2;
-  memcpy(frame + 2, &bin, sizeof(bin));
+  memcpy(frame + 2, bin, sizeof(*bin));
   uart1_write_buf(frame, sizeof(frame));
+}
+
+/** SL1 encrypted + authenticated telemetry over CSP/KISS (port 10). */
+static void telemetry_send_sl1(const telemetry_packet_t *bin)
+{
+  uint8_t env[SECURE_LINK_MAX_ENVELOPE];
+  size_t env_len = 0;
+
+  secure_link_tx_lock();
+  const secure_link_status_t st = secure_link_build_telemetry_envelope(
+      (const uint8_t *)bin, sizeof(*bin), env, sizeof(env), &env_len);
+  if ((st == SECURE_LINK_OK) && (env_len > 0u))
+  {
+    csp_packet_t *pkt = csp_buffer_get(env_len);
+    if (pkt != NULL)
+    {
+      memcpy(pkt->data, env, env_len);
+      pkt->length = (uint16_t)env_len;
+      csp_sendto(CSP_PRIO_NORM, GN_ADDRESS, TELEMETRY_PORT, TELEMETRY_PORT, CSP_O_NONE, pkt);
+    }
+    else
+    {
+      printf("[telemetry] SL1: no free CSP buffer\n");
+    }
+  }
+  else
+  {
+    printf("[telemetry] SL1 telemetry build failed (%d)\n", (int)st);
+  }
+  secure_link_tx_unlock();
 }
 #endif  // PICO_BUILD
 
@@ -298,10 +330,20 @@ void vTelemetryTask_Step(void)
   // machine cannot distinguish CSP KISS data from binary frame sync bytes.
 #ifndef PICO_BUILD
   csp_sendto(CSP_PRIO_NORM, GN_ADDRESS, TELEMETRY_PORT, TELEMETRY_PORT, CSP_O_NONE, packet);
-#endif
-
-#ifdef PICO_BUILD
-  telemetry_build_binary_frame(&snap, tlm);
+#else
+  {
+    telemetry_packet_t bin;
+    telemetry_fill_binary_packet(&snap, tlm, &bin);
+    if (secure_link_is_ready())
+    {
+      telemetry_send_sl1(&bin);
+    }
+    else
+    {
+      /* Bench fallback only until key provisioning enables SL1. */
+      telemetry_send_legacy_binary(&bin);
+    }
+  }
 #endif
 
   // Debug output to UART0

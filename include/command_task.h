@@ -116,7 +116,34 @@ typedef struct __attribute__((packed))
 
 void vCommandTask(void *pvParameters);
 
+/**
+ * @brief Command rate limiter (max 10 accepted commands per 1 s window).
+ *        Exposed for host unit tests; vCommandTask calls it for SL1 commands.
+ */
+bool command_rate_limit_allow(uint32_t now_ms);
+void command_rate_limit_reset(void);
+
 #include <csp/csp.h>
+
+/**
+ * @brief Process a CSP command packet without authentication.
+ *
+ * Public/informational commands are accepted; commands that require an
+ * authenticated session (mode changes, reboot, deploy, resets, flash dumps,
+ * firmware upload) are dropped. Intended for read-only host tests; an
+ * authenticated transport (Secure Link v1, SL1) must call
+ * process_command_packet_authorized() with authenticated=true after
+ * verifying the SL1 envelope.
+ */
 void process_command_packet(csp_conn_t *conn, csp_packet_t *packet);
+
+/**
+ * @brief Process a CSP command packet with an explicit authentication state.
+ *
+ * Validates the command id, exact/range payload length and authorization
+ * level before dispatching. Malformed, unknown, unauthorized or replayed
+ * packets are dropped without side effects.
+ */
+void process_command_packet_authorized(csp_conn_t *conn, csp_packet_t *packet, bool authenticated);
 
 #endif  // COMMAND_TASK_H

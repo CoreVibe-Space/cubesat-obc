@@ -789,6 +789,42 @@ if(NOT PICO_BUILD)
     target_include_directories(test_eps_hal PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
     add_test(NAME eps_hal_test COMMAND test_eps_hal)
 
+    # S1b (#94): SL1 provisioning record and boot_id store.
+    add_executable(test_key_store
+        test_key_store.c
+        ../../src/core/key_store.c
+        ../../src/core/key_store_backend_host.c
+        ../../src/lib/crc32.c
+    )
+    target_include_directories(test_key_store PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    )
+    add_test(NAME key_store_test COMMAND test_key_store)
+
+    # Issue #95: Secure Link v1 envelope/crypto/replay unit tests.
+    add_executable(test_secure_link
+        test_secure_link.c
+        ../../src/core/secure_link.c
+        ../../src/core/key_store.c
+        ../../src/core/key_store_backend_host.c
+        ../../src/lib/sl1_crypto.c
+        ../../src/lib/crc32.c
+    )
+    target_include_directories(test_secure_link PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    )
+    add_test(NAME secure_link_test COMMAND test_secure_link)
+
+    # Issue #71: portable UART1 RX demux (KISS frames vs text lines).
+    add_executable(test_uart_rx_demux
+        test_uart_rx_demux.c
+        ../../src/protocols/uart_rx_demux.c
+    )
+    target_include_directories(test_uart_rx_demux PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    )
+    add_test(NAME uart_rx_demux_test COMMAND test_uart_rx_demux)
+
     # PR-coverage gate: Watchdog HAL host stubs — verify all four
     # no-op functions exist and can be called without crash.
     add_executable(test_watchdog_hal_host

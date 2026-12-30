@@ -9,6 +9,11 @@ add_library(core_lib
     boot_meta.c
     boot_log.c
     fw_upload.c
+    key_store.c
+    key_store_backend_host.c
+    key_store_backend_pico.c
+    ../protocols/uart_rx_demux.c
+    secure_link.c
 )
 
 target_include_directories(core_lib PRIVATE

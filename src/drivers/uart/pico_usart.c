@@ -7,8 +7,10 @@
 #include "hardware/irq.h"
 #include "hardware/uart.h"
 #include "pico/stdlib.h"
+#include "queue.h"
 #include "semphr.h"
 #include "task.h"
+#include "uart_rx_demux.h"
 
 #include <csp/csp_debug.h>
 #include <csp/drivers/usart.h>
@@ -16,6 +18,7 @@
 
 #define UART_RX_TASK_STACK_SIZE 1024
 #define UART_RX_TASK_PRIORITY (configMAX_PRIORITIES - 1)
+#define UART1_TEXT_QUEUE_DEPTH 4u
 
 typedef struct
 {
@@ -24,12 +27,16 @@ typedef struct
   void *user_data;
   SemaphoreHandle_t lock;
   TaskHandle_t rx_task_handle;
+  QueueHandle_t text_queue;
+  uart_rx_demux_t demux;
 } pico_usart_driver_t;
 
 static pico_usart_driver_t driver_instance;
 
-// Forward declaration of the RX task
+// Forward declaration of the RX task and demux callbacks
 static void uart_rx_task(void *pvParameters);
+static void pico_uart_text_line_handler(const char *line, void *ctx);
+static void pico_uart_kiss_byte_handler(uint8_t byte, void *ctx);
 
 int csp_usart_open(const csp_usart_conf_t *conf, csp_usart_callback_t rx_callback, void *user_data,
                    csp_usart_fd_t *fd)
@@ -69,14 +76,25 @@ int csp_usart_open(const csp_usart_conf_t *conf, csp_usart_callback_t rx_callbac
 
   // Create mutex for thread-safe writes
   driver_instance.lock = xSemaphoreCreateMutex();
+  if (driver_instance.lock == NULL)
+  {
+    return CSP_ERR_NOMEM;
+  }
 
-  // DISABLED: uart_rx_task conflicts with command_task's uart1_listen()
-  // If needed later, use only the CSP callback path
-  // if (xTaskCreate(uart_rx_task, "UART_RX", UART_RX_TASK_STACK_SIZE, &driver_instance,
-  //                 UART_RX_TASK_PRIORITY, &driver_instance.rx_task_handle) != pdPASS)
-  // {
-  //   return CSP_ERR_NOMEM;
-  // }
+  // Single UART1 RX owner (issue #71): demux KISS/CSP frames from legacy
+  // text lines; text lines are queued for CommandTask via uart1_text_pop().
+  driver_instance.text_queue = xQueueCreate(UART1_TEXT_QUEUE_DEPTH, UART_RX_DEMUX_LINE_MAX);
+  if (driver_instance.text_queue == NULL)
+  {
+    return CSP_ERR_NOMEM;
+  }
+  uart_rx_demux_init(&driver_instance.demux, pico_uart_text_line_handler, &driver_instance,
+                     pico_uart_kiss_byte_handler, &driver_instance);
+  if (xTaskCreate(uart_rx_task, "UART_RX", UART_RX_TASK_STACK_SIZE, &driver_instance,
+                  UART_RX_TASK_PRIORITY, &driver_instance.rx_task_handle) != pdPASS)
+  {
+    return CSP_ERR_NOMEM;
+  }
 
   if (fd)
   {
@@ -189,22 +207,69 @@ void uart1_write_buf(const uint8_t *data, size_t len)
   }
 }
 
+/**
+ * @brief Queue one complete text line for CommandTask (RX task context).
+ * Drops the line if the queue is full; never blocks the RX path.
+ */
+static void pico_uart_text_line_handler(const char *line, void *ctx)
+{
+  pico_usart_driver_t *drv = (pico_usart_driver_t *)ctx;
+  if ((drv->text_queue != NULL) && (line != NULL))
+  {
+    (void)xQueueSend(drv->text_queue, line, 0);
+  }
+}
+
+/**
+ * @brief Forward one KISS byte to the libcsp KISS decoder (RX task context).
+ */
+static void pico_uart_kiss_byte_handler(uint8_t byte, void *ctx)
+{
+  pico_usart_driver_t *drv = (pico_usart_driver_t *)ctx;
+  if (drv->rx_callback != NULL)
+  {
+    drv->rx_callback(drv->user_data, &byte, 1u, NULL);
+  }
+}
+
+bool uart1_text_pop(char *out, size_t out_len)
+{
+  if ((out == NULL) || (out_len == 0u) || (driver_instance.text_queue == NULL))
+  {
+    return false;
+  }
+
+  char line[UART_RX_DEMUX_LINE_MAX];
+  if (xQueueReceive(driver_instance.text_queue, line, 0) != pdTRUE)
+  {
+    return false;
+  }
+  line[UART_RX_DEMUX_LINE_MAX - 1u] = '\0';
+
+  size_t len = strlen(line);
+  if (len >= out_len)
+  {
+    len = out_len - 1u;
+  }
+  (void)memcpy(out, line, len);
+  out[len] = '\0';
+  return true;
+}
+
 static void uart_rx_task(void *pvParameters)
 {
   pico_usart_driver_t *drv = (pico_usart_driver_t *)pvParameters;
-  uint8_t rx_buf[1];
 
   while (1)
   {
-    if (uart_is_readable(drv->uart_inst))
+    bool processed = false;
+    while (uart_is_readable(drv->uart_inst))
     {
-      rx_buf[0] = uart_getc(drv->uart_inst);
-      if (drv->rx_callback)
-      {
-        drv->rx_callback(drv->user_data, rx_buf, 1, NULL);
-      }
+      const uint8_t byte = (uint8_t)uart_getc(drv->uart_inst);
+      uart_rx_demux_feed(&drv->demux, byte);
+      processed = true;
     }
-    else
+    if (!processed)
     {
       // Minimal sleep to avoid pegging CPU if no interrupts used
       vTaskDelay(1);

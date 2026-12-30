@@ -1,6 +1,7 @@
 #include "comm_init.h"
 
 #include <csp/csp.h>
+#include <csp/csp_id.h>
 #include <csp/drivers/usart.h>
 #include <csp/interfaces/csp_if_kiss.h>
 /* cppcheck-suppress misra-c2012-21.6 -- MISRA deviation: stdio printf
@@ -61,9 +62,17 @@ void comm_init(void)
     return;
   }
 
+  /* CSP v2 addresses are 14 bits wide; the legacy /255 netmask is rejected
+   * by csp_rtable_load() (CSP_ERR_INVAL) and leaves the table without a
+   * route, silently dropping every outbound packet. */
   char rtable[64];
-  (void)snprintf(rtable, sizeof(rtable), "%d/255 KISS", GN_ADDRESS);
-  (void)csp_rtable_load(rtable);
+  (void)snprintf(rtable, sizeof(rtable), "%d/%u KISS", GN_ADDRESS, csp_id_get_host_bits());
+  const int rtable_res = csp_rtable_load(rtable);
+  if (rtable_res != CSP_ERR_NONE)
+  {
+    (void)printf("CSP ERROR: route load failed (%d)\r\n", rtable_res);
+    (void)fflush(stdout);
+  }
   (void)printf("CSP: KISS @ addr %d, route GN(%d)\r\n", OBC_ADDRESS, GN_ADDRESS);
   (void)fflush(stdout);
 #else
@@ -89,9 +98,17 @@ void comm_init(void)
     return;
   }
 
+  /* CSP v2 addresses are 14 bits wide; the legacy /255 netmask is rejected
+   * by csp_rtable_load() (CSP_ERR_INVAL) and leaves the table without a
+   * route, silently dropping every outbound packet. */
   char rtable[64];
-  (void)snprintf(rtable, sizeof(rtable), "%d/255 KISS", GN_ADDRESS);
-  (void)csp_rtable_load(rtable);
+  (void)snprintf(rtable, sizeof(rtable), "%d/%u KISS", GN_ADDRESS, csp_id_get_host_bits());
+  const int rtable_res = csp_rtable_load(rtable);
+  if (rtable_res != CSP_ERR_NONE)
+  {
+    (void)printf("CSP ERROR: route load failed (%d)\r\n", rtable_res);
+    (void)fflush(stdout);
+  }
   (void)printf("CSP: KISS @ UART1 (GPIO%d/%d), addr %d, route GN(%d)\r\n", UART1_TX_PIN,
                UART1_RX_PIN, OBC_ADDRESS, GN_ADDRESS);
   (void)fflush(stdout);
