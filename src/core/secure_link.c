@@ -506,6 +506,33 @@ static sl_state_entry_t *state_entry_for_key(sl_state_record_t *rec, uint8_t key
   return NULL;
 }
 
+/*
+ * secure_link_decrypt_command — authenticate and decrypt one Secure Link v1
+ * command envelope received over CSP.
+ *
+ * Envelope layout (see docs/protocol/SECURE_LINK_V1.md):
+ *   [0]      version (SECURE_LINK_VERSION)
+ *   [1]      message type (SECURE_LINK_MSG_COMMAND)
+ *   [2]      key_id used to derive the uplink session key
+ *   [3]      flags, must be 0
+ *   [4..7]   boot_id, big-endian (also the first 4 nonce bytes)
+ *   [8..15]  sequence number, big-endian (also nonce bytes 4..11)
+ *   [16..]   ChaCha20-Poly1305 ciphertext followed by the 16-byte tag
+ *
+ * The AAD is the 16-byte envelope header followed by the CSP source,
+ * destination, source port and destination port (20 bytes total).
+ *
+ * Order of checks: session ready -> envelope bounds/version/type ->
+ * CSP addressing (ground station to OBC, command port) -> provisioned
+ * uplink key for key_id -> replay state for (boot_id, seq) strictly
+ * newer than the last accepted one -> AEAD authentication/decryption.
+ *
+ * The replay state is persisted (CRC-protected record) before the caller
+ * receives the plaintext, so an OBC reset cannot accept the same command
+ * twice. Any failure after decryption zeroizes the output buffer; on
+ * success *plain_len is set to the plaintext length and SECURE_LINK_OK is
+ * returned.
+ */
 secure_link_status_t secure_link_decrypt_command(const uint8_t *env, size_t env_len, uint8_t src,
                                                  uint8_t dst, uint8_t sport, uint8_t dport,
                                                  uint8_t *plain, size_t plain_cap,
@@ -515,6 +542,8 @@ secure_link_status_t secure_link_decrypt_command(const uint8_t *env, size_t env_
   {
     *plain_len = 0u;
   }
+
+  /* 1. Session ready and envelope bounds; no key material used yet. */
   if (!s_ctx.ready)
   {
     return SECURE_LINK_ERR_NOT_READY;
@@ -525,6 +554,7 @@ secure_link_status_t secure_link_decrypt_command(const uint8_t *env, size_t env_
     return SECURE_LINK_ERR_INVALID_ARG;
   }
 
+  /* 2. Header semantics: version, command message type, reserved flag. */
   if (env[0] != SECURE_LINK_VERSION)
   {
     return SECURE_LINK_ERR_UNSUPPORTED;
@@ -533,12 +563,15 @@ secure_link_status_t secure_link_decrypt_command(const uint8_t *env, size_t env_
   {
     return SECURE_LINK_ERR_MALFORMED;
   }
+
+  /* 3. Only ground-station -> OBC traffic on the command port is valid. */
   if ((src != SECURE_LINK_GS_ADDRESS) || (dst != SECURE_LINK_OBC_ADDRESS) ||
       (sport != SECURE_LINK_COMMAND_PORT) || (dport != SECURE_LINK_COMMAND_PORT))
   {
     return SECURE_LINK_ERR_MALFORMED;
   }
 
+  /* 4. Resolve the provisioned uplink key; unknown ids are rejected. */
   const uint8_t key_id = env[2];
   const int key_idx = find_key_index(key_id);
   if (key_idx < 0)
@@ -563,6 +596,8 @@ secure_link_status_t secure_link_decrypt_command(const uint8_t *env, size_t env_
     return SECURE_LINK_ERR_BUFFER;
   }
 
+  /* 5. Monotonic replay rule per key_id: a newer boot_id, or the same
+   *    boot_id with a strictly greater sequence number. */
   const sl_state_entry_t *entry = state_entry_for_key(&s_ctx.state, key_id, false);
   if (entry != NULL)
   {
@@ -573,6 +608,8 @@ secure_link_status_t secure_link_decrypt_command(const uint8_t *env, size_t env_
     }
   }
 
+  /* 6. Nonce = boot_id || seq; AAD binds the envelope header and the CSP
+   *    endpoints so a packet cannot be replayed on another address/port. */
   uint8_t nonce[SL1_AEAD_NONCE_SIZE];
   memcpy(&nonce[0], &env[4], 4u);
   memcpy(&nonce[4], &env[8], 8u);
@@ -593,7 +630,7 @@ secure_link_status_t secure_link_decrypt_command(const uint8_t *env, size_t env_
     return SECURE_LINK_ERR_AUTH;
   }
 
-  /* Persist the updated replay state BEFORE returning the plaintext. */
+  /* 7. Persist the updated replay state BEFORE returning the plaintext. */
   sl_state_record_t updated;
   memcpy(&updated, &s_ctx.state, sizeof(updated));
   sl_state_entry_t *new_entry = state_entry_for_key(&updated, key_id, true);
@@ -612,6 +649,7 @@ secure_link_status_t secure_link_decrypt_command(const uint8_t *env, size_t env_
     return SECURE_LINK_ERR_STORAGE;
   }
 
+  /* 8. Publish the new replay state and only then reveal the plaintext. */
   memcpy(&s_ctx.state, &updated, sizeof(updated));
   s_ctx.state_valid = true;
   *plain_len = cipher_len;
