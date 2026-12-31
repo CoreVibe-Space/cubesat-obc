@@ -33,10 +33,12 @@
 #include "flash_layout.h"
 
 #ifdef PICO_BUILD
+  #include "FreeRTOS.h"
   #include "hardware/gpio.h"
   #include "hardware/spi.h"
   #include "pico/time.h"
   #include "pico_pins.h"
+  #include "semphr.h"
 
   #include <stdio.h>
   #include <string.h>
@@ -80,6 +82,36 @@
   #define W25Q64_TIMEOUT_MS 500
 
 static bool s_initialized = false;
+
+/* Whole-operation flash lock. The SPI bus mutex in spi_payload only covers
+ * one CS window, but a W25Q64 command sequence is "command + wait ready".
+ * While the chip is busy (page program ~1 ms, sector erase ~45 ms, block
+ * erase up to ~1 s) it ignores new commands; another task interleaving
+ * between those steps caused silently dropped page programs (corrupted
+ * staging during an upload, failed telemetry records during an erase).
+ * Internal helpers take the lock held, so the plain FreeRTOS mutex is
+ * never nested. */
+static SemaphoreHandle_t s_flash_mutex = NULL;
+
+static void flash_op_lock(void)
+{
+  if (s_flash_mutex == NULL)
+  {
+    s_flash_mutex = xSemaphoreCreateMutex();
+  }
+  if (s_flash_mutex != NULL)
+  {
+    xSemaphoreTake(s_flash_mutex, portMAX_DELAY);
+  }
+}
+
+static void flash_op_unlock(void)
+{
+  if (s_flash_mutex != NULL)
+  {
+    xSemaphoreGive(s_flash_mutex);
+  }
+}
 
 static void cs_select(void)
 {
@@ -146,12 +178,14 @@ w25q64_status_t w25q64_read_id(w25q64_id_t *id)
     return W25Q64_ERR_INIT;
   }
 
+  flash_op_lock();
   cs_select();
   spi_transfer(W25Q64_CMD_READ_JEDEC_ID);
   id->manufacturer_id = spi_transfer(0x00);
   id->memory_type = spi_transfer(0x00);
   id->capacity = spi_transfer(0x00);
   cs_deselect();
+  flash_op_unlock();
 
   id->valid = (id->manufacturer_id == W25Q64_MANUFACTURER_WINBOND &&
                id->memory_type == W25Q64_MEMORY_TYPE && id->capacity == W25Q64_CAPACITY_W25Q64);
@@ -159,20 +193,22 @@ w25q64_status_t w25q64_read_id(w25q64_id_t *id)
   return W25Q64_OK;
 }
 
-uint8_t w25q64_read_status(void)
+/* Caller must hold the flash operation lock. */
+static uint8_t read_status_unlocked(void)
 {
   cs_select();
   spi_transfer(W25Q64_CMD_READ_STATUS_REG1);
-  uint8_t status = spi_transfer(0x00);
+  const uint8_t status = spi_transfer(0x00);
   cs_deselect();
   return status;
 }
 
-w25q64_status_t w25q64_wait_ready(uint32_t timeout_ms)
+/* Caller must hold the flash operation lock. */
+static w25q64_status_t wait_ready_unlocked(uint32_t timeout_ms)
 {
   absolute_time_t deadline = make_timeout_time_ms(timeout_ms);
 
-  while (w25q64_read_status() & W25Q64_STATUS_BUSY)
+  while ((read_status_unlocked() & W25Q64_STATUS_BUSY) != 0)
   {
     if (time_reached(deadline))
     {
@@ -185,6 +221,22 @@ w25q64_status_t w25q64_wait_ready(uint32_t timeout_ms)
   return W25Q64_OK;
 }
 
+uint8_t w25q64_read_status(void)
+{
+  flash_op_lock();
+  const uint8_t status = read_status_unlocked();
+  flash_op_unlock();
+  return status;
+}
+
+w25q64_status_t w25q64_wait_ready(uint32_t timeout_ms)
+{
+  flash_op_lock();
+  const w25q64_status_t status = wait_ready_unlocked(timeout_ms);
+  flash_op_unlock();
+  return status;
+}
+
 w25q64_status_t w25q64_read(uint32_t addr, uint8_t *buf, uint32_t len)
 {
   if (!buf || len == 0)
@@ -192,6 +244,7 @@ w25q64_status_t w25q64_read(uint32_t addr, uint8_t *buf, uint32_t len)
     return W25Q64_ERR_WRITE;
   }
 
+  flash_op_lock();
   cs_select();
   spi_transfer(W25Q64_CMD_READ_DATA);
   spi_transfer((addr >> 16) & 0xFF);
@@ -213,6 +266,7 @@ w25q64_status_t w25q64_read(uint32_t addr, uint8_t *buf, uint32_t len)
     off += chunk;
   }
   cs_deselect();
+  flash_op_unlock();
 
   return W25Q64_OK;
 }
@@ -225,26 +279,22 @@ static w25q64_status_t write_enable(void)
   return W25Q64_OK;
 }
 
-w25q64_status_t w25q64_write_page(uint32_t addr, const uint8_t *buf, uint32_t len)
+/* Caller must hold the flash operation lock. */
+static w25q64_status_t write_page_unlocked(uint32_t addr, const uint8_t *buf, uint32_t len)
 {
-  if (!buf || len == 0 || len > W25Q64_PAGE_SIZE)
-  {
-    return W25Q64_ERR_WRITE;
-  }
-
   /* Check if write crosses page boundary */
-  uint32_t page_start = addr & ~(W25Q64_PAGE_SIZE - 1);
-  uint32_t page_end = page_start + W25Q64_PAGE_SIZE;
+  const uint32_t page_start = addr & ~(W25Q64_PAGE_SIZE - 1);
+  const uint32_t page_end = page_start + W25Q64_PAGE_SIZE;
 
   if (addr + len > page_end)
   {
     /* Split across pages: write first part, then remainder */
-    uint32_t first_len = page_end - addr;
-    if (w25q64_write_page(addr, buf, first_len) != W25Q64_OK)
+    const uint32_t first_len = page_end - addr;
+    if (write_page_unlocked(addr, buf, first_len) != W25Q64_OK)
     {
       return W25Q64_ERR_WRITE;
     }
-    return w25q64_write_page(page_end, buf + first_len, len - first_len);
+    return write_page_unlocked(page_end, buf + first_len, len - first_len);
   }
 
   write_enable();
@@ -261,12 +311,25 @@ w25q64_status_t w25q64_write_page(uint32_t addr, const uint8_t *buf, uint32_t le
   }
   cs_deselect();
 
-  if (w25q64_wait_ready(100) != W25Q64_OK)
+  if (wait_ready_unlocked(100) != W25Q64_OK)
   {
     return W25Q64_ERR_TIMEOUT;
   }
 
   return W25Q64_OK;
+}
+
+w25q64_status_t w25q64_write_page(uint32_t addr, const uint8_t *buf, uint32_t len)
+{
+  if (!buf || len == 0 || len > W25Q64_PAGE_SIZE)
+  {
+    return W25Q64_ERR_WRITE;
+  }
+
+  flash_op_lock();
+  const w25q64_status_t status = write_page_unlocked(addr, buf, len);
+  flash_op_unlock();
+  return status;
 }
 
 w25q64_status_t w25q64_erase_sector(uint32_t addr)
@@ -277,6 +340,7 @@ w25q64_status_t w25q64_erase_sector(uint32_t addr)
     return W25Q64_ERR_ERASE;
   }
 
+  flash_op_lock();
   write_enable();
 
   cs_select();
@@ -287,9 +351,10 @@ w25q64_status_t w25q64_erase_sector(uint32_t addr)
   cs_deselect();
 
   /* Wait for erase to complete */
-  w25q64_wait_ready(500);
+  const w25q64_status_t status = wait_ready_unlocked(500);
+  flash_op_unlock();
 
-  return W25Q64_OK;
+  return status;
 }
 
 w25q64_status_t w25q64_erase_block32(uint32_t addr)
@@ -299,6 +364,7 @@ w25q64_status_t w25q64_erase_block32(uint32_t addr)
     return W25Q64_ERR_ERASE;
   }
 
+  flash_op_lock();
   write_enable();
 
   cs_select();
@@ -308,9 +374,10 @@ w25q64_status_t w25q64_erase_block32(uint32_t addr)
   spi_transfer(addr & 0xFF);
   cs_deselect();
 
-  w25q64_wait_ready(1000);
+  const w25q64_status_t status = wait_ready_unlocked(1000);
+  flash_op_unlock();
 
-  return W25Q64_OK;
+  return status;
 }
 
 w25q64_status_t w25q64_erase_block64(uint32_t addr)
@@ -320,6 +387,7 @@ w25q64_status_t w25q64_erase_block64(uint32_t addr)
     return W25Q64_ERR_ERASE;
   }
 
+  flash_op_lock();
   write_enable();
 
   cs_select();
@@ -329,13 +397,15 @@ w25q64_status_t w25q64_erase_block64(uint32_t addr)
   spi_transfer(addr & 0xFF);
   cs_deselect();
 
-  w25q64_wait_ready(2000);
+  const w25q64_status_t status = wait_ready_unlocked(2000);
+  flash_op_unlock();
 
-  return W25Q64_OK;
+  return status;
 }
 
 w25q64_status_t w25q64_erase_chip(void)
 {
+  flash_op_lock();
   write_enable();
 
   cs_select();
@@ -343,9 +413,10 @@ w25q64_status_t w25q64_erase_chip(void)
   cs_deselect();
 
   /* Chip erase takes ~20-50 seconds for full 8MB */
-  w25q64_wait_ready(60000);
+  const w25q64_status_t status = wait_ready_unlocked(60000);
+  flash_op_unlock();
 
-  return W25Q64_OK;
+  return status;
 }
 
 uint32_t w25q64_get_capacity(void)
