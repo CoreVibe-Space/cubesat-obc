@@ -10,4 +10,8 @@ if(Python3_Interpreter_FOUND)
         NAME provision_tool_test
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/tools/test_provision.py
     )
+    add_test(
+        NAME sign_firmware_tool_test
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/tools/test_sign_firmware.py
+    )
 endif()
