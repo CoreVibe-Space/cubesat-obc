@@ -126,6 +126,54 @@ static void test_kiss_frame_passthrough(void)
   CHECK(memcmp(cap.kiss, frame2, sizeof(frame2)) == 0, "back-to-back bytes verbatim");
 }
 
+static void test_kiss_resync_after_lost_fend(void)
+{
+  capture_t cap = {0};
+  uart_rx_demux_t d;
+  uart_rx_demux_init(&d, on_text, &cap, on_kiss, &cap);
+
+  /* Leading FEND lost: the tail of frame 1 reaches the demuxer, so the first
+   * FEND it sees is frame 1's closing FEND. The next complete frame must
+   * still be forwarded verbatim instead of leaving demuxer and decoder half
+   * a frame out of phase forever (bench failure: RX died after ~100 cmds). */
+  const uint8_t tail[] = {0x11, 0x22, 0x33, 0xC0};
+  feed_bytes(&d, tail, sizeof(tail));
+  const uint8_t frame2[] = {0xC0, 0x00, 0x44, 0x55, 0xC0};
+  feed_bytes(&d, frame2, sizeof(frame2));
+
+  const uint8_t expect[] = {0xC0, 0xC0, 0x00, 0x44, 0x55, 0xC0};
+  CHECK(cap.kiss_len == sizeof(expect), "resynced frame forwarded");
+  CHECK(memcmp(cap.kiss, expect, sizeof(expect)) == 0, "resynced bytes verbatim");
+  CHECK(cap.line_count == 0u, "no text emitted during KISS resync");
+
+  /* Text is decoded again after the resynced frame ends. */
+  feed_str(&d, "STATUS\r");
+  CHECK(cap.line_count == 1u && strcmp(cap.lines[0], "STATUS") == 0,
+        "text resumes after KISS resync");
+}
+
+static void test_kiss_resync_after_lost_trailing_fend(void)
+{
+  capture_t cap = {0};
+  uart_rx_demux_t d;
+  uart_rx_demux_init(&d, on_text, &cap, on_kiss, &cap);
+
+  /* Trailing FEND lost: frame 1 runs into frame 2's opening FEND. Frame 3
+   * must be delivered intact once the demuxer is back in KISS mode. */
+  const uint8_t frame1[] = {0xC0, 0x00, 0xAA, 0xBB};
+  feed_bytes(&d, frame1, sizeof(frame1));
+  const uint8_t frame2[] = {0xC0, 0x00, 0xCC, 0xDD, 0xC0};
+  feed_bytes(&d, frame2, sizeof(frame2));
+  const uint8_t frame3[] = {0xC0, 0x00, 0x11, 0x22, 0xC0};
+  feed_bytes(&d, frame3, sizeof(frame3));
+
+  const uint8_t expect_tail[] = {0xC0, 0x00, 0x11, 0x22, 0xC0};
+  CHECK(cap.kiss_len >= sizeof(expect_tail), "frame 3 bytes forwarded");
+  CHECK(memcmp(&cap.kiss[cap.kiss_len - sizeof(expect_tail)], expect_tail,
+               sizeof(expect_tail)) == 0,
+        "frame 3 forwarded intact after lost trailing FEND");
+}
+
 static void test_mixed_stream_and_partial_text_discard(void)
 {
   capture_t cap = {0};
@@ -163,6 +211,8 @@ int main(void)
   test_text_lines();
   test_text_fragmented_and_overflow();
   test_kiss_frame_passthrough();
+  test_kiss_resync_after_lost_fend();
+  test_kiss_resync_after_lost_trailing_fend();
   test_mixed_stream_and_partial_text_discard();
   test_null_callbacks_and_args();
   printf("=== Results: %d failures ===\n", g_failures);
