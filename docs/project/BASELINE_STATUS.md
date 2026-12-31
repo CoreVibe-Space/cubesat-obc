@@ -1,6 +1,6 @@
 # Baseline Status — CubeSat OBC
 
-**Last updated:** 2026-12-28  
+**Last updated:** 2026-12-31 (S3 signed OTA update)  
 **Repository baseline:** branch `dev` plus EPS/GS fixes backported from public `main` (through `9833f60`). Historical audit baseline: `dev` `8e4efd8d4892bcd78c5b27f628d072f51b89d0f7` (2026-07-23).  
 **Basis:** technical audit and hardware verification sessions (2026-12-19 to
 2026-12-22) plus bench verification 2026-12-27 (parent repository
@@ -17,7 +17,7 @@
 The repository contains a substantial FreeRTOS-based OBC prototype with a
 host-testable architecture (Data Layer Abstractions, Flight Mode Manager,
 Fault Manager, EPS monitor, 7-state quaternion EKF, LQR/PID, drivers,
-bootloader/OTA and 74 CTest tests).
+bootloader/OTA and 82 CTest tests).
 
 It is **not yet a flight-validated baseline**. The main gaps are:
 
@@ -30,6 +30,14 @@ It is **not yet a flight-validated baseline**. The main gaps are:
   (0x103FC000–0x103FFFFF) and replayed on boot; on-target flash validation
   is pending (host tests use backend mocks).
 - CSP/KISS receive is enabled on the Pico target: one UART1 RX task demuxes KISS frames (libcsp, CSP command port 20) from legacy ASCII text lines. Secure Link v1 (SL1) is implemented: when provisioned with a `key_store` PSK, telemetry/commands are encrypted+authenticated (HKDF-SHA-256 + ChaCha20-Poly1305, boot_id/seq replay state, persistent command state); without provisioning the legacy text + raw `0xAA 0x55` bench path is used (fail closed for SL1).
+- Signed OTA (S3 #31, `docs/security/SIGNED_OTA_V1.md`): the bootloader and
+  the upload state machine verify ECDSA secp256k1/SHA-256 signatures
+  (picotool-compatible PICOBIN `IMAGE_DEF`) against a provisioned key
+  fingerprint (`0x10315000`) and enforce a persisted anti-rollback counter in
+  `boot_meta_t`; unsigned/tampered/wrong-key/rollback images are rejected on
+  upload verify and boot (including fresh first-boot and golden restore).
+  Host tests cover valid/unsigned/tampered/wrong-key/rollback images; HIL
+  scenario 7 over HC-12 is pending a bench run.
 - Several hardware/scope items are descoped for the current baseline (see §4).
 - The existing ECSS/documents set is extensive but not aligned with the code.
 
@@ -60,9 +68,9 @@ changelog/release notes remain historical and untagged.
 
 | Check | Result | Evidence / limitation |
 |---|---|---|
-| Host build + CTest (clean build outside repo) | **72/72 tests passed** (13.56 s); **74/74** after merged logger + actuator changes (2026-12-28) | Fresh build on 2026-12-19; macOS clang; 138 project warnings (excluding third_party); 2026-12-28 removes duplicate `event_logger_test`, adds `test_pin_map`, `test_actuator_output`, `test_safety_wiring` and logger/FMM/health tests |
-| Pico firmware build (`cubesat_obc_pico`) | **Passed** | ARM GNU 15.2.1; `.text=461176`, `.bss=429588`, `.data=9312`, `.noinit=6924` bytes |
-| Bootloader build (`cubesat_obc_bootloader`) | **Passed** | `.text=23268`, `.bss=6212` bytes |
+| Host build + CTest (clean build outside repo) | **72/72 tests passed** (13.56 s); **74/74** after merged logger + actuator changes (2026-12-28); **82/82** with S3 signed OTA tests (2026-12-31) | Fresh build on 2026-12-19; macOS clang; 138 project warnings (excluding third_party); 2026-12-28 removes duplicate `event_logger_test`, adds `test_pin_map`, `test_actuator_output`, `test_safety_wiring` and logger/FMM/health tests; 2026-12-31 adds `test_ota_verify`, `test_ota_key`, `test_ota_policy`, extended `test_fw_upload`/Python tool tests |
+| Pico firmware build (`cubesat_obc_pico`) | **Passed** | ARM GNU 15.2.1; `.text=461176`, `.bss=429588`, `.data=9312`, `.noinit=6924` bytes (2026-12-28); S3 build `.text=481120`, `.bss=182072`, `.bin=477028` B (signed 477276 B) |
+| Bootloader build (`cubesat_obc_bootloader`) | **Passed** | S3 build (with micro-ecc/SHA-256/ota_key/ota_policy): `.text=47264`, `.bss=6220`, `.bin=45220` B (fits 64 KiB; 2026-12-31) |
 | Sanitizers (ASan+UBSan) | **72/72 passed** (historical artifact) | `artifacts/test_results/sanitize_tests.txt`; not re-run in audit |
 | Coverage | **91 %** (1362/1487) in historical artifact | `.gcovr` only includes `src/control`, `src/core`, `src/services`; excludes drivers/tasks/bootloader |
 | Static analysis | clang-format/clang-tidy/cppcheck passed (historical) | `artifacts/static_analysis.log`; not re-run locally |
@@ -183,7 +191,7 @@ actuator/SAFE electrical outputs were implemented on 2026-12-28 (merged into
 | Telemetry (binary Pico / CSP host) | Implemented; 1 Hz observed |
 | Commands (UART1 text + CSP port 20) | Implemented; SL1 authenticated commands when provisioned; legacy text path only while unprovisioned |
 | W25Q64 storage | Code exists; hardware write/read not yet verified |
-| Bootloader dual-slot/golden/OTA | Code + host tests; not flashed/validated in audit |
+| Bootloader dual-slot/golden/OTA | Code + host tests incl. S3 signed-image verification, anti-rollback and boot status flags (`docs/security/SIGNED_OTA_V1.md`); Pico cross-build OK (`.bin=45220` B); HIL signed OTA scenario pending bench run |
 | POST | Code; 8/10 observed |
 | Actuators (RW/MTQ PWM/DIR) | Option A pin map + `actuator_output` layer wired from `attitude_control_task` (mode gating, SAFE outputs); bench/HW-017 validation pending |
 | Battery ADC0 read | Implemented in `eps_hal.c` (factor 2.08, 2.5–4.35 V window, INA219 fallback, `adc_init()` on first tick); host-tested conversion/selection helpers; calibrated 2026-12-29 at rest against DMM cell 3.96 V / divider feed 3.95 V / raw 2360 |
@@ -205,7 +213,7 @@ R-10 command validation/auth, R-11 pin conflicts, R-12 stale main/no tags).
 cmake -S . -B build_host -DPICO_ENABLED=OFF -DCMAKE_BUILD_TYPE=Debug
 cmake --build build_host -j
 ctest --test-dir build_host --output-on-failure
-# Expected: 74/74 tests passed
+# Expected: 82/82 tests passed
 
 # Pico firmware (requires ARM toolchain + PICO_SDK_PATH)
 cmake -S . -B build_pico -G Ninja -DPICO_ENABLED=ON \
