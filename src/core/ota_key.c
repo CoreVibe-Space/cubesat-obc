@@ -11,6 +11,13 @@
 #include <stddef.h>
 #include <string.h>
 
+#ifdef BOOTLOADER_TRACE
+extern void bootloader_trace_hook(uint32_t tag, uint32_t value);
+#define OTA_KEY_TRACE(tag, value) bootloader_trace_hook((tag), (value))
+#else
+#define OTA_KEY_TRACE(tag, value) ((void)0)
+#endif
+
 static bool fp_is_blank(const uint8_t fp[OTA_KEY_FINGERPRINT_SIZE])
 {
   bool all_zero = true;
@@ -118,8 +125,12 @@ ota_key_status_t ota_key_load(uint8_t out[OTA_KEY_FINGERPRINT_SIZE])
     return OTA_KEY_ERR_INVALID_ARG;
   }
   uint8_t sector[OTA_KEY_SECTOR_SIZE];
+  OTA_KEY_TRACE(70u, 0u);
   memcpy(sector, (const void *)(uintptr_t)OTA_KEY_BASE, sizeof(sector));
-  return ota_key_record_decode(sector, sizeof(sector), out);
+  OTA_KEY_TRACE(71u, 0u);
+  const ota_key_status_t st = ota_key_record_decode(sector, sizeof(sector), out);
+  OTA_KEY_TRACE(72u, (uint32_t)st);
+  return st;
 }
 #else
 static uint8_t s_host_sector[OTA_KEY_SECTOR_SIZE];

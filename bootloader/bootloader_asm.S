@@ -66,7 +66,7 @@ _bootloader_nmi:
 
 .thumb_func
 _bootloader_hardfault:
-    b _bootloader_hardfault
+    b bootloader_hardfault_hook
 
 /* ------------------------------------------------------------------ */
 /* data_cpy_table stub — needed by SDK .binary_info_header when        */
@@ -104,6 +104,16 @@ _bootloader_reset:
     /* Set stack pointer */
     ldr r0, =_boot_stack_end
     msr msp, r0
+
+    /* Enable the FPU (CP10/CP11 full access) because SDK/compiler code may
+       use VFP register moves/stores; without this the first VFP instruction
+       raises a UsageFault/HardFault (custom crt0 skips runtime_init). */
+    ldr r0, =0xE000ED88     /* SCB->CPACR */
+    ldr r1, [r0]
+    orr r1, r1, #(0xF << 20)
+    str r1, [r0]
+    dsb
+    isb
 
     /* De-assert RESETS for peripherals used by the bootloader.
        On RP2350, most peripherals start in reset. The SDK's crt0

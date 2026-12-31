@@ -7,6 +7,13 @@
 
 #include <string.h>
 
+#ifdef BOOTLOADER_TRACE
+extern void bootloader_trace_hook(uint32_t tag, uint32_t value);
+#define OTA_SHA_TRACE(tag, value) bootloader_trace_hook((tag), (value))
+#else
+#define OTA_SHA_TRACE(tag, value) ((void)0)
+#endif
+
 static const uint32_t s_k[64] = {
     0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u,
     0xab1c5ed5u, 0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu,
@@ -26,6 +33,14 @@ static uint32_t rotr32(uint32_t x, uint32_t n)
 
 static void sha256_transform(ota_sha256_ctx_t *ctx, const uint8_t block[OTA_SHA256_BLOCK_SIZE])
 {
+#ifdef BOOTLOADER_TRACE
+  static int s_trace_once = 0;
+  if (!s_trace_once)
+  {
+    s_trace_once = 1;
+    OTA_SHA_TRACE(100u, 0u);
+  }
+#endif
   uint32_t w[64];
   for (uint32_t i = 0; i < 16u; i++)
   {
@@ -75,6 +90,13 @@ static void sha256_transform(ota_sha256_ctx_t *ctx, const uint8_t block[OTA_SHA2
   ctx->state[5] += f;
   ctx->state[6] += g;
   ctx->state[7] += h;
+#ifdef BOOTLOADER_TRACE
+  if (s_trace_once == 1)
+  {
+    s_trace_once = 2;
+    OTA_SHA_TRACE(101u, 0u);
+  }
+#endif
 }
 
 void ota_sha256_init(ota_sha256_ctx_t *ctx)

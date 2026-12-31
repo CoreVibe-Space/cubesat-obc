@@ -166,12 +166,13 @@ required; see [COMMAND_TRUST_MODEL.md](COMMAND_TRUST_MODEL.md)).
 
 - `FW_UPLOAD_START` → `FW_UPLOAD_CHUNK`×N → `FW_UPLOAD_VERIFY` →
   `FW_UPLOAD_COMMIT` (or `FW_UPLOAD_ABORT`).
-- SL1 command plaintext is limited to 224 bytes, so `FW_UPLOAD_CHUNK` carries
-  at most 219 firmware bytes per command (`1 cmd_id + 4 seq + 219 data`).
-  Staging is packed sequentially in receive order (any chunk size 1..256 is
-  accepted; the sum must equal `total_size`), so the uploader may use 219-byte
+- SL1 command plaintext is limited to 224 bytes, but CSP v2 KISS framing
+  (6-byte header + 4-byte CRC + 32-byte SL1 overhead) caps reliable
+  `FW_UPLOAD_CHUNK` data at about 210 bytes per command in practice. Staging
+  is packed sequentially in receive order (any chunk size 1..256 is accepted;
+  the sum must equal `total_size`), so the uploader may use e.g. 200-byte
   chunks over SL1 and the last chunk may be shorter. Over 9600-baud HC-12 a
-  full ~477 KB image takes roughly 10–12 minutes; negative verify cases can be
+  full ~477 KB image takes roughly 15–20 minutes; negative verify cases can be
   exercised with small signed fixtures.
 - `fw_upload_verify()` checks the staged CRC32, loads the provisioned OTA key
   fingerprint, verifies the signed image (signature + metadata + complete
