@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ main, 'feature/**' ]
+    branches: [ main, dev, 'feature/**' ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, dev ]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -127,6 +127,24 @@ jobs:
         uses: github/codeql-action/analyze@v3
         with:
           category: "/language:cpp"
+
+  hygiene:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Check the public tree for internal-only references
+        run: |
+          set -euo pipefail
+          # Patterns that must never enter the public tree (internal paths,
+          # planning docs, agent tooling and placeholder handles).
+          PAT='LucasMed/cubesat-obc|docs/private|openspec|\.agents/|\.atl/|(^|[^a-z])sdd/|skills-lock\.json|PENDING_TASKS|LESSON_LEARNED|PROJECT_PROGRESS|PHASE7_BUGFIX_PLAN|@maintainer1|@control-expert|@freertos-expert|@hardware-expert|ECSS Gate Agent|\.github/agents'
+          if git grep -nE "$PAT" -- . ':(exclude).github/workflows/ci.yml'; then
+            echo "::error::Internal-only references found in the public tree"
+            exit 1
+          fi
+          echo "hygiene: clean"
 
   # =============================================================================
   # Coverity Scan — DISABLED (in maintenance mode, replaced by CodeQL above)
