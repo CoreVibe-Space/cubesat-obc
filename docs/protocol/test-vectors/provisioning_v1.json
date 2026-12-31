@@ -13,6 +13,8 @@
     "provisioning_base": "0x10312000",
     "boot_id_base": "0x10313000",
     "sector_size": 4096,
-    "uf2_family_id": "0xE48BFF59"
-  }
+    "uf2_family_id": "0xE48BFF59",
+    "ota_key_base": "0x10315000"
+  },
+  "ota_key_record_hex": "4f424f54414b455901000000101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f62e5950f"
 }
