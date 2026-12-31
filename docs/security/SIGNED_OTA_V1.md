@@ -207,10 +207,26 @@ the matching OTA fingerprint, HC-12 link and ground station running SL1
 6. Record evidence (build hashes, key fingerprint, commands, logs) in
    `cubesat-project` issue #34.
 
-**Status at implementation time (2026-12-31):** host tests and Pico
-cross-build verified; HIL execution pending because no Pico 2W USB device was
-attached to this workstation (only the GS serial adapter). The scenario remains
-open under #34 until bench evidence is captured.
+**Bench results (Pico 2W + HC-12 + Arduino GS BRIDGE, 2026-12-31):**
+
+- Signed Slot A boot: bootloader verifies the sealed image (v2.0 rollback 1)
+  and the app boots with SL1 ready; `FW_BOOT_INFO` reports slot=1,
+  golden_valid=1.
+- Negative uploads over SL1 (200-byte chunks): unsigned fixture → VERIFY -3;
+  tampered image with valid CRC → -3; validly signed with an unprovisioned key
+  → -3; valid bench-key image (rollback 2) → VERIFY 0 then ABORT (no commit).
+- Full signed upload of a 477 KB image (v2.1 rollback 2, 2389 chunks with
+  per-chunk retry under ~10% radio frame loss) → VERIFY 0, COMMIT 0, Slot B
+  programmed; reboot boots Slot B (`current_slot=2`) and the bootloader
+  rejects Slot A (rollback 1 < counter 2).
+- Downgrade attempt: rollback-1 image → VERIFY -4 (`ROLLBACK REJECTED`).
+- Production build (BOOTLOADER_USB_DEBUG=OFF, BOOTLOADER_TRACE=OFF) with the
+  same test key boots Slot A with SL1 ready.
+
+Bench findings fixed in the same change set: bootloader FPU enable on custom
+reset, UART RX demux/KISS resync after a lost FEND, W25Q64 whole-operation
+mutex (staging corruption during concurrent telemetry writes), and slot
+metadata CRC-32 variant (ISO-HDLC, matching the bootloader).
 
 ## 8. Recovery notes
 
@@ -226,9 +242,11 @@ open under #34 until bench evidence is captured.
 
 ## 9. Memory / size notes (reference build, 2026-12-31)
 
-- Bootloader: `.text=47,248` B, `.bss=16,460` B, `.bin=45,204` B — fits the
-  64 KiB bootloader region (includes portable micro-ecc + SHA-256).
-- Firmware (unsigned `.bin`): 477,124 B; sealed image: 477,372 B (+248 B
+- Bootloader (production): `.bin=45,228` B — fits the 64 KiB bootloader
+  region (includes portable micro-ecc + SHA-256). Trace bench build is
+  45,900 B; a `BOOTLOADER_USB_DEBUG=ON` build pulls in tinyusb (~61.5 KB)
+  and did not boot reliably — keep USB debug off for real runs.
+- Firmware (unsigned `.bin`): 477,564 B; sealed image: 477,812 B (+248 B
   block) — fits the 512 KiB `MAX_IMAGE_SIZE` slot validation limit.
 - Vendored third-party: micro-ecc v1.2 (BSD-2-Clause) in
   `third_party/micro-ecc/` (see its `VENDORED.md`).
