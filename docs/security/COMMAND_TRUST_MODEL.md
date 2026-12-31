@@ -48,7 +48,7 @@ authentication state.
 | LOG_DUMP, SENSOR_RESET | 2 | — |
 | TELEMETRY_DUMP | 1 or 5 | 5 = cmd_id + 4-byte `start_seq`; truncated 2–4 reject |
 | FW_UPLOAD_START | 10 | payload `target_slot(1) + total_size(4) + expected_crc(4)`; `target_slot` must be `BOOT_SLOT_A` or `BOOT_SLOT_B` (`fw_upload_start()` returns -3 otherwise) |
-| FW_UPLOAD_CHUNK | 6–261 | payload `seq(4) + data(1..256)`; length validated before computing data length (no unsigned underflow) |
+| FW_UPLOAD_CHUNK | 6–261 | payload `seq(4) + data(1..256)`; staging is packed sequentially in receive order, so any chunk size 1..256 is valid (over SL1 the 224-byte plaintext limit caps data at 219 bytes per chunk); length validated before computing data length (no unsigned underflow) and chunks may not exceed the declared total_size |
 
 Unknown ids, out-of-range lengths, invalid mode/slot values and unauthorized
 requests are dropped without executing side effects, logged, and the packet

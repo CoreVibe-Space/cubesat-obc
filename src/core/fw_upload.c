@@ -197,11 +197,23 @@ int fw_upload_write_chunk(uint32_t seq, const uint8_t *data, uint32_t len)
     return -2;
   }
 
+  /* Reject chunks that would exceed the declared total image size. */
+  if ((len == 0u) || (len > (s_upload.total_size - s_upload.received)))
+  {
+    printf("[FW_UPLOAD] ERROR: chunk length %lu exceeds remaining %lu\n", (unsigned long)len,
+           (unsigned long)(s_upload.total_size - s_upload.received));
+    return -2;
+  }
+
   (void)data; /* Used only inside PICO_BUILD (W25Q64 write) */
 
+  /* Staging is packed sequentially at the received byte offset, so chunks
+   * may be smaller than FW_UPLOAD_CHUNK_SIZE (required over SL1, whose
+   * plaintext limit is 224 bytes: 1 cmd_id + 4 seq + up to 219 data bytes). */
+  const uint32_t write_off = s_upload.received;
 #ifdef PICO_BUILD
   /* Write to W25Q64 staging */
-  if (w25q64_write_page(FW_STAGING_OFFSET + seq * FW_UPLOAD_CHUNK_SIZE, data, len) != W25Q64_OK)
+  if (w25q64_write_page(FW_STAGING_OFFSET + write_off, data, len) != W25Q64_OK)
   {
     printf("[FW_UPLOAD] ERROR: staging write failed at chunk %lu\n", (unsigned long)seq);
     s_upload.state = FW_STATE_FAILED;
@@ -210,17 +222,13 @@ int fw_upload_write_chunk(uint32_t seq, const uint8_t *data, uint32_t len)
 #else
   /* Host build: mirror the chunk into the in-memory staging buffer. */
   {
-    const uint32_t off = seq * FW_UPLOAD_CHUNK_SIZE;
-    if (((data == NULL) && (len > 0u)) || (off > FW_UPLOAD_MAX_IMAGE_SIZE) ||
-        (len > (FW_UPLOAD_MAX_IMAGE_SIZE - off)))
+    if (((data == NULL)) || (write_off > FW_UPLOAD_MAX_IMAGE_SIZE) ||
+        (len > (FW_UPLOAD_MAX_IMAGE_SIZE - write_off)))
     {
       s_upload.state = FW_STATE_FAILED;
       return -1;
     }
-    if (len > 0u)
-    {
-      memcpy(&s_host_staging[off], data, len);
-    }
+    memcpy(&s_host_staging[write_off], data, len);
   }
 #endif
 

@@ -60,10 +60,16 @@ fingerprint record at `0x10315000` (`--ota-fingerprint <64 hex>`). Use the
 fingerprint printed by the signing tool (or its `--fingerprint-file` output):
 
 ```bash
-# Out-of-band provisioning (same UF2 as the SL1 records)
+# Initial provisioning (same UF2 as the SL1 records)
 python3 scripts/provision.py image ~/secure/obc-01.bundle.json \
     --ota-fingerprint "$(cat artifacts/cubesat_obc_pico.ota_fingerprint.txt)" \
     --out ~/secure/provisioning.uf2
+
+# Add/rotate only the OTA fingerprint (does not touch SL1 keys, boot_id or
+# replay state; use this on an already-provisioned bench/OBC)
+python3 scripts/provision.py ota-key \
+    --fingerprint "$(cat artifacts/cubesat_obc_pico.ota_fingerprint.txt)" \
+    --out ~/secure/ota_key.uf2
 ```
 
 The fingerprint is the SHA-256 of the 64-byte raw public key (the same value
@@ -160,6 +166,13 @@ required; see [COMMAND_TRUST_MODEL.md](COMMAND_TRUST_MODEL.md)).
 
 - `FW_UPLOAD_START` → `FW_UPLOAD_CHUNK`×N → `FW_UPLOAD_VERIFY` →
   `FW_UPLOAD_COMMIT` (or `FW_UPLOAD_ABORT`).
+- SL1 command plaintext is limited to 224 bytes, so `FW_UPLOAD_CHUNK` carries
+  at most 219 firmware bytes per command (`1 cmd_id + 4 seq + 219 data`).
+  Staging is packed sequentially in receive order (any chunk size 1..256 is
+  accepted; the sum must equal `total_size`), so the uploader may use 219-byte
+  chunks over SL1 and the last chunk may be shorter. Over 9600-baud HC-12 a
+  full ~477 KB image takes roughly 10–12 minutes; negative verify cases can be
+  exercised with small signed fixtures.
 - `fw_upload_verify()` checks the staged CRC32, loads the provisioned OTA key
   fingerprint, verifies the signed image (signature + metadata + complete
   payload coverage) and rejects rollback versions below the persisted counter.
@@ -214,7 +227,7 @@ open under #34 until bench evidence is captured.
 
 - Bootloader: `.text=47,264` B, `.bss=6,220` B, `.bin=45,220` B — fits the
   64 KiB bootloader region (includes portable micro-ecc + SHA-256).
-- Firmware (unsigned `.bin`): 477,028 B; sealed image: 477,276 B (+248 B
+- Firmware (unsigned `.bin`): 477,124 B; sealed image: 477,372 B (+248 B
   block) — fits the 512 KiB `MAX_IMAGE_SIZE` slot validation limit.
 - Vendored third-party: micro-ecc v1.2 (BSD-2-Clause) in
   `third_party/micro-ecc/` (see its `VENDORED.md`).

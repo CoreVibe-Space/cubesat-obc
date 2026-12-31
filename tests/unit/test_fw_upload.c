@@ -644,6 +644,53 @@ void test_fwu_commit_advances_rollback(void)
 }
 
 /* ================================================================
+ * T-FWU-25: SL1-sized variable chunks are packed sequentially
+ * ================================================================ */
+void test_fwu_variable_chunk_sizes(void)
+{
+  printf("[%s]\n", __func__);
+  reset_env();
+  uint32_t size = 0;
+  uint8_t *img = load_fixture("valid_r7.bin", &size);
+  if (img == NULL)
+    return;
+
+  fw_upload_abort();
+  CHECK(fw_upload_start(size, crc32_of(img, size), BOOT_SLOT_A) == 0, "start upload");
+  uint32_t seq = 0u;
+  uint32_t off = 0u;
+  while (off < size)
+  {
+    const uint32_t take = ((size - off) > 219u) ? 219u : (size - off);
+    CHECK(fw_upload_write_chunk(seq, img + off, take) == 0, "219-byte chunk accepted");
+    off += take;
+    seq++;
+  }
+  { fw_upload_status_t st; fw_upload_get_status(&st);
+    CHECK(st.state == FW_STATE_COMPLETE, "COMPLETE after 219-byte chunks");
+    CHECK(st.chunk_count == seq, "chunk count matches"); }
+  CHECK(fw_upload_verify() == 0, "verify accepts sequentially packed chunks");
+  free(img);
+}
+
+/* ================================================================
+ * T-FWU-26: Chunk exceeding the declared total_size is rejected
+ * ================================================================ */
+void test_fwu_chunk_exceeds_total_rejected(void)
+{
+  printf("[%s]\n", __func__);
+  reset_env();
+  fw_upload_abort();
+  CHECK(fw_upload_start(100u, 0u, BOOT_SLOT_A) == 0, "start 100-byte upload");
+  uint8_t buf[200];
+  memset(buf, 0x11, sizeof(buf));
+  CHECK(fw_upload_write_chunk(0, buf, 150u) == -2, "chunk beyond total_size rejected");
+  { fw_upload_status_t st; fw_upload_get_status(&st);
+    CHECK(st.state == FW_STATE_RECEIVING, "state stays RECEIVING");
+    CHECK(st.received == 0u && st.chunk_count == 0u, "counters unchanged"); }
+}
+
+/* ================================================================
  * T-FWU-24: Abort before commit leaves state and counter untouched
  * ================================================================ */
 void test_fwu_abort_leaves_slot_untouched(void)
@@ -699,6 +746,8 @@ int main(void)
   test_fwu_verify_rollback_rejected();        printf("\n");
   test_fwu_commit_advances_rollback();        printf("\n");
   test_fwu_abort_leaves_slot_untouched();     printf("\n");
+  test_fwu_variable_chunk_sizes();            printf("\n");
+  test_fwu_chunk_exceeds_total_rejected();    printf("\n");
 
   printf("=== Results: %d failures ===\n", g_failures);
   return g_failures > 0 ? 1 : 0;

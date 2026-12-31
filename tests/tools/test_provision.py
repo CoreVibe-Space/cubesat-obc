@@ -249,6 +249,28 @@ class ProvisionToolTest(unittest.TestCase):
         with self.assertRaises(provision.BundleError):
             provision.decode_ota_key_record(bytes(rec))
 
+    def test_ota_key_only_uf2(self) -> None:
+        fp_hex = "3a46f31569fa52d5338bc770b5631444bae71bd1744dfaa80ea5970d0414afe7"
+        out = self.tmp / "ota-key.uf2"
+        rc, stdout, err = self._run(["ota-key", "--fingerprint", fp_hex, "--out", str(out)])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("ota_key_at=0x10315000", stdout)
+        self.assertIn("SL1 records and boot_id untouched", stdout)
+        blocks = read_uf2_blocks(out)
+        self.assertEqual(len(blocks), 17, "1 metadata block + 16 data blocks")
+        data_blocks = blocks[1:]
+        addrs = [addr for (_f, addr, _s, _fam, _p) in data_blocks]
+        self.assertEqual(addrs[0], provision.OTA_KEY_BASE)
+        self.assertEqual(addrs[-1], provision.OTA_KEY_BASE + 0xF00)
+        sector = b"".join(p for (_f, _a, _s, _fam, p) in data_blocks)
+        self.assertEqual(provision.decode_ota_key_record(sector).hex(), fp_hex)
+        self.assertTrue(all(b == 0xFF for b in sector[provision.OTA_KEY_RECORD_SIZE:]))
+        for bad in ("zz" * 32, "00" * 32, "ff" * 32, "00" * 16):
+            rc, _, _ = self._run(
+                ["ota-key", "--fingerprint", bad, "--out", str(self.tmp / "bad.uf2")]
+            )
+            self.assertEqual(rc, 1, f"bad OTA fingerprint accepted: {bad}")
+
     def test_decode_detects_tampering(self) -> None:
         bundle = provision.normalize_bundle({
             "sat_id": "obc-01", "protocol": "sl1", "key_id": 1, "psk_hex": TEST_PSK_HEX

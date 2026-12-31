@@ -90,12 +90,17 @@ extern "C"
   /**
    * @brief Write one chunk of firmware data to W25Q64 staging.
    *
-   * Chunks are written sequentially at FW_STAGING_OFFSET.
+   * Chunks are packed sequentially at FW_STAGING_OFFSET in receive order, so
+   * the chunk length may be any value up to FW_UPLOAD_CHUNK_SIZE (the SL1
+   * command plaintext limit is 224 bytes, i.e. at most 219 data bytes per
+   * chunk); the last chunk may be shorter.
    *
-   * @param seq  Chunk sequence number (0-based).
-   * @param data  Chunk payload (FW_UPLOAD_CHUNK_SIZE bytes, last may be shorter).
-   * @param len   Length of this chunk (<= FW_UPLOAD_CHUNK_SIZE).
-   * @return 0 on success, -1 if state != RECEIVING, -2 if seq mismatch.
+   * @param seq  Chunk sequence number (0-based, must match chunk_count).
+   * @param data  Chunk payload.
+   * @param len   Length of this chunk (1..FW_UPLOAD_CHUNK_SIZE and not
+   *              exceeding the declared total_size).
+   * @return 0 on success, -1 if state != RECEIVING, -2 if seq mismatch or
+   *         invalid length.
    */
   int fw_upload_write_chunk(uint32_t seq, const uint8_t *data, uint32_t len);
 

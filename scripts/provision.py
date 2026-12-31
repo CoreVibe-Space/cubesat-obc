@@ -376,6 +376,23 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ota_key(args: argparse.Namespace) -> int:
+    try:
+        raw = bytes.fromhex(args.fingerprint)
+    except ValueError as exc:
+        raise BundleError("--fingerprint is not valid hexadecimal") from exc
+    fingerprint = validate_ota_fingerprint(raw)
+    record = encode_ota_key_record(fingerprint)
+    image = build_uf2([(OTA_KEY_BASE, record_to_sector(record))])
+    out_path = Path(args.out)
+    out_path.write_bytes(image)
+    print(
+        f"Wrote {out_path}: sectors=1 blocks={len(image) // 512} "
+        f"(ota_key_at=0x{OTA_KEY_BASE:08X}); SL1 records and boot_id untouched"
+    )
+    return 0
+
+
 def cmd_image(args: argparse.Namespace) -> int:
     bundles = [load_bundle(args.bundle)]
     if args.secondary:
@@ -430,6 +447,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_img.add_argument("--out", required=True)
     p_img.set_defaults(func=cmd_image)
+
+    p_ota = sub.add_parser(
+        "ota-key", help="build a BOOTSEL UF2 with only the OTA key fingerprint record"
+    )
+    p_ota.add_argument(
+        "--fingerprint",
+        required=True,
+        help="SHA-256 fingerprint (64 hex chars) of the 64-byte raw OTA signing public key",
+    )
+    p_ota.add_argument("--out", required=True)
+    p_ota.set_defaults(func=cmd_ota_key)
 
     args = parser.parse_args(argv)
     try:
