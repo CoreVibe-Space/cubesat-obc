@@ -363,8 +363,9 @@ static bool create_slot_metadata(uint32_t slot_base, uint32_t meta_addr,
     sm.failure_count = (failures != NULL) ? *failures : 0;
 
     /* Read-modify-write the FMM sector (4 KB).
-     * Must preserve boot_meta at offset 0. */
-    uint8_t sector_buf[FLASH_SECTOR_SIZE] __attribute__((aligned(4)));
+     * Must preserve boot_meta at offset 0.
+     * Static so it does not consume the bootloader stack (4 KB buffer). */
+    static uint8_t sector_buf[FLASH_SECTOR_SIZE] __attribute__((aligned(4)));
 
     memcpy(sector_buf, (const void *)FMM_METADATA_BASE, FLASH_SECTOR_SIZE);
 

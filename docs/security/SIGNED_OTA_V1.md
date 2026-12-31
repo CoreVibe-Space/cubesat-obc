@@ -225,7 +225,7 @@ open under #34 until bench evidence is captured.
 
 ## 9. Memory / size notes (reference build, 2026-12-31)
 
-- Bootloader: `.text=47,264` B, `.bss=6,220` B, `.bin=45,220` B — fits the
+- Bootloader: `.text=47,248` B, `.bss=16,460` B, `.bin=45,204` B — fits the
   64 KiB bootloader region (includes portable micro-ecc + SHA-256).
 - Firmware (unsigned `.bin`): 477,124 B; sealed image: 477,372 B (+248 B
   block) — fits the 512 KiB `MAX_IMAGE_SIZE` slot validation limit.

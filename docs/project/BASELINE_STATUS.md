@@ -69,8 +69,8 @@ changelog/release notes remain historical and untagged.
 | Check | Result | Evidence / limitation |
 |---|---|---|
 | Host build + CTest (clean build outside repo) | **72/72 tests passed** (13.56 s); **74/74** after merged logger + actuator changes (2026-12-28); **82/82** with S3 signed OTA tests (2026-12-31) | Fresh build on 2026-12-19; macOS clang; 138 project warnings (excluding third_party); 2026-12-28 removes duplicate `event_logger_test`, adds `test_pin_map`, `test_actuator_output`, `test_safety_wiring` and logger/FMM/health tests; 2026-12-31 adds `test_ota_verify`, `test_ota_key`, `test_ota_policy`, extended `test_fw_upload`/Python tool tests |
-| Pico firmware build (`cubesat_obc_pico`) | **Passed** | ARM GNU 15.2.1; `.text=461176`, `.bss=429588`, `.data=9312`, `.noinit=6924` bytes (2026-12-28); S3 build `.text=481216`, `.bss=182072`, `.bin=477124` B (signed 477372 B) |
-| Bootloader build (`cubesat_obc_bootloader`) | **Passed** | S3 build (with micro-ecc/SHA-256/ota_key/ota_policy): `.text=47264`, `.bss=6220`, `.bin=45220` B (fits 64 KiB; 2026-12-31) |
+| Pico firmware build (`cubesat_obc_pico`) | **Passed** | ARM GNU 15.2.1; `.text=461176`, `.bss=429588`, `.data=9312`, `.noinit=6924` bytes (2026-12-28); S3 build `.text=481216`, `.bss=186168`, `.bin=477124` B (signed 477372 B) |
+| Bootloader build (`cubesat_obc_bootloader`) | **Passed** | S3 build (with micro-ecc/SHA-256/ota_key/ota_policy): `.text=47248`, `.bss=16460`, `.bin=45204` B (fits 64 KiB; 2026-12-31) |
 | Sanitizers (ASan+UBSan) | **72/72 passed** (historical artifact) | `artifacts/test_results/sanitize_tests.txt`; not re-run in audit |
 | Coverage | **91 %** (1362/1487) in historical artifact | `.gcovr` only includes `src/control`, `src/core`, `src/services`; excludes drivers/tasks/bootloader |
 | Static analysis | clang-format/clang-tidy/cppcheck passed (historical) | `artifacts/static_analysis.log`; not re-run locally |
@@ -191,7 +191,7 @@ actuator/SAFE electrical outputs were implemented on 2026-12-28 (merged into
 | Telemetry (binary Pico / CSP host) | Implemented; 1 Hz observed |
 | Commands (UART1 text + CSP port 20) | Implemented; SL1 authenticated commands when provisioned; legacy text path only while unprovisioned |
 | W25Q64 storage | Code exists; hardware write/read not yet verified |
-| Bootloader dual-slot/golden/OTA | Code + host tests incl. S3 signed-image verification, anti-rollback and boot status flags (`docs/security/SIGNED_OTA_V1.md`); Pico cross-build OK (`.bin=45220` B); HIL signed OTA scenario pending bench run |
+| Bootloader dual-slot/golden/OTA | Code + host tests incl. S3 signed-image verification, anti-rollback and boot status flags (`docs/security/SIGNED_OTA_V1.md`); Pico cross-build OK (`.bin=45204` B); HIL signed OTA scenario pending bench run |
 | POST | Code; 8/10 observed |
 | Actuators (RW/MTQ PWM/DIR) | Option A pin map + `actuator_output` layer wired from `attitude_control_task` (mode gating, SAFE outputs); bench/HW-017 validation pending |
 | Battery ADC0 read | Implemented in `eps_hal.c` (factor 2.08, 2.5–4.35 V window, INA219 fallback, `adc_init()` on first tick); host-tested conversion/selection helpers; calibrated 2026-12-29 at rest against DMM cell 3.96 V / divider feed 3.95 V / raw 2360 |

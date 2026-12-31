@@ -13,8 +13,9 @@
 .cpu    cortex-m33
 .thumb
 
-/* Stack size for bootloader — 2 KB is plenty */
-.equ    BOOT_STACK_SIZE, 2048
+/* Stack size for bootloader — signed OTA verification (SHA-256 + micro-ecc
+ * ECDSA) needs a few KB of stack; 8 KB in main RAM is comfortable. */
+.equ    BOOT_STACK_SIZE, 8192
 
 .section .stack, "w"
 .align  3
