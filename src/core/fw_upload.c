@@ -15,7 +15,8 @@
 
 #include "boot_info.h"
 #include "boot_meta.h"
-#include "csp/csp_crc32.h" /* CSP CRC32 implementation */
+#include "crc32.h"          /* CRC-32/ISO-HDLC for slot metadata (bootloader) */
+#include "csp/csp_crc32.h" /* CSP CRC32 (CRC-32C) for upload protocol */
 #include "internal_flash_layout.h"
 #include "ota_key.h"
 #include "ota_verify.h"
@@ -315,10 +316,16 @@ int fw_upload_commit(void)
       (image_size + FLASH_SECTOR_SIZE - 1u) & ~(FLASH_SECTOR_SIZE - 1u);
 
   /* Re-check the staged CRC before erasing anything (staging must not change
-   * between verification and commit). */
+   * between verification and commit), and compute the slot metadata CRC with
+   * the bootloader's CRC-32/ISO-HDLC. The upload protocol's expected_crc is
+   * CRC-32C (csp_crc32), while bootloader validate_slot() compares the slot
+   * metadata crc32 against crc32_compute() (PKZIP/Ethernet), so the stored
+   * metadata value must be computed with that same function. */
+  uint32_t slot_metadata_crc = 0u;
   {
     csp_crc32_t crc_check;
     csp_crc32_init(&crc_check);
+    uint32_t crc_iso = crc32_init();
     uint8_t chunk[FW_UPLOAD_CHUNK_SIZE];
     uint32_t off = 0u;
     while (off < image_size)
@@ -332,8 +339,10 @@ int fw_upload_commit(void)
         return -1;
       }
       csp_crc32_update(&crc_check, chunk, take);
+      crc_iso = crc32_update(crc_iso, chunk, take);
       off += take;
     }
+    slot_metadata_crc = crc32_finalize(crc_iso);
     if (csp_crc32_final(&crc_check) != s_upload.expected_crc)
     {
       printf("[FW_UPLOAD] ERROR: staged image changed after verification\n");
@@ -373,11 +382,12 @@ int fw_upload_commit(void)
     restore_interrupts(ints);
   }
 
-  /* Update slot metadata with the verified CRC, size and rollback version. */
+  /* Update slot metadata with the verified slot CRC (CRC-32/ISO-HDLC, as
+   * checked by the bootloader), size and rollback version. */
   {
     slot_metadata_t sm;
     memset(&sm, 0, sizeof(sm));
-    sm.crc32 = s_upload.expected_crc;
+    sm.crc32 = slot_metadata_crc;
     sm.image_size = image_size;
     sm.version = (uint32_t)s_upload.image_rollback;
     sm.slot_status = 1;
