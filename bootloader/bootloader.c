@@ -23,6 +23,7 @@
 #include "spi_flash.h"
 
 #include "pico/stdlib.h"
+#include "pico/bootrom.h"
 #include "pico/runtime_init.h"
 #include "hardware/flash.h"
 #include "hardware/watchdog.h"
@@ -136,6 +137,62 @@ static uint8_t slot_fail_flags(slot_check_t chk)
 
 /* ── Boot timing base ── */
 static uint32_t g_boot_start_us;
+
+/* HardFault hook (asm vector handler branches here). Trace builds return to
+ * BOOTSEL so bench markers can be read; other builds halt as before. */
+void bootloader_hardfault_hook(void)
+{
+#ifdef BOOTLOADER_TRACE
+    reset_usb_boot(0, 0);
+#endif
+    while (1)
+    {
+        __asm("wfi");
+    }
+}
+
+/* ── Optional bench trace markers (BOOTLOADER_TRACE) ── */
+#ifdef BOOTLOADER_TRACE
+#define BOOT_TRACE_BASE 0x10317000u /* spare reserved region (4 sectors) */
+#define BOOT_TRACE_SECTORS 4u
+#define BOOT_TRACE_TAG 0x54524345u /* "ECRT" little-endian */
+#define BOOT_TRACE_MAX (BOOT_TRACE_SECTORS * (FLASH_SECTOR_SIZE / FLASH_PAGE_SIZE))
+static uint32_t s_trace_slot;
+static void boot_trace_begin(void)
+{
+    const uint32_t ints = save_and_disable_interrupts();
+    flash_range_erase(BOOT_TRACE_BASE - 0x10000000u, BOOT_TRACE_SECTORS * FLASH_SECTOR_SIZE);
+    restore_interrupts(ints);
+    s_trace_slot = 0u;
+}
+static void boot_trace(uint32_t tag, uint32_t value)
+{
+    if (s_trace_slot >= BOOT_TRACE_MAX)
+        return;
+    uint8_t page[FLASH_PAGE_SIZE];
+    memset(page, 0xFF, sizeof(page));
+    uint32_t rec[4] = {BOOT_TRACE_TAG, s_trace_slot, tag, value};
+    memcpy(page, rec, sizeof(rec));
+    const uint32_t ints = save_and_disable_interrupts();
+    flash_range_program(BOOT_TRACE_BASE - 0x10000000u + s_trace_slot * FLASH_PAGE_SIZE, page,
+                        FLASH_PAGE_SIZE);
+    restore_interrupts(ints);
+    s_trace_slot++;
+}
+void bootloader_trace_hook(uint32_t tag, uint32_t value)
+{
+    boot_trace(tag, value);
+}
+#else
+static void boot_trace_begin(void)
+{
+}
+static void boot_trace(uint32_t tag, uint32_t value)
+{
+    (void)tag;
+    (void)value;
+}
+#endif
 
 /* scratch[4] value left by the reset that started this bootloader run.
  * watchdog_enable() stamps scratch[4] with WATCHDOG_NON_REBOOT_MAGIC, so we
@@ -363,8 +420,9 @@ static bool create_slot_metadata(uint32_t slot_base, uint32_t meta_addr,
     sm.failure_count = (failures != NULL) ? *failures : 0;
 
     /* Read-modify-write the FMM sector (4 KB).
-     * Must preserve boot_meta at offset 0. */
-    uint8_t sector_buf[FLASH_SECTOR_SIZE] __attribute__((aligned(4)));
+     * Must preserve boot_meta at offset 0.
+     * Static so it does not consume the bootloader stack (4 KB buffer). */
+    static uint8_t sector_buf[FLASH_SECTOR_SIZE] __attribute__((aligned(4)));
 
     memcpy(sector_buf, (const void *)FMM_METADATA_BASE, FLASH_SECTOR_SIZE);
 
@@ -626,6 +684,7 @@ void bootloader_main(void)
      * deliberate watchdog_reboot(). */
     g_scratch4_at_entry = watchdog_hw->scratch[4];
     watchdog_disable();
+    boot_trace_begin();
 
     /* Configure clocks/ticks from a known state (same setup as the pico-sdk
      * crt0 runtime_init_clocks): gives time_us_32() a valid 1 MHz timer tick
@@ -687,6 +746,7 @@ void bootloader_main(void)
         memset(&info, 0, sizeof(info));
         const slot_check_t chk =
             validate_slot(SLOT_A_BASE, SLOT_A_SIZE, meta.min_rollback_version, &info);
+        boot_trace(1u, (uint32_t)chk);
         if (chk == SLOT_CHECK_OK)
         {
             printf("[BTLDR] Slot A VERIFIED (v%u.%u rollback=%u) → jumping\r\n",
@@ -740,6 +800,7 @@ void bootloader_main(void)
         memset(&info, 0, sizeof(info));
         const slot_check_t chk =
             validate_slot(SLOT_B_BASE, SLOT_B_SIZE, meta.min_rollback_version, &info);
+        boot_trace(2u, (uint32_t)chk);
         if (chk == SLOT_CHECK_OK)
         {
             printf("[BTLDR] Slot B VERIFIED (v%u.%u rollback=%u) → jumping\r\n",
@@ -794,23 +855,33 @@ void bootloader_main(void)
         const uint32_t slot_base = (slot_idx == 0u) ? SLOT_A_BASE : SLOT_B_BASE;
         const uint8_t *slot_u8 = (const uint8_t *)(uintptr_t)slot_base;
         uint32_t fresh_size = 0;
-        if (!detect_image_size(slot_base, &fresh_size) || !valid_image(slot_base))
+        if (!detect_image_size(slot_base, &fresh_size))
         {
+            boot_trace(10u + slot_idx, 0u);
             continue;
         }
+        if (!valid_image(slot_base))
+        {
+            boot_trace(10u + slot_idx, 1u);
+            continue;
+        }
+        boot_trace(20u + slot_idx, fresh_size);
         ota_image_info_t finfo;
         memset(&finfo, 0, sizeof(finfo));
         const ota_policy_status_t pst = ota_policy_check_image(
             slot_u8, fresh_size, MAX_IMAGE_SIZE, meta.min_rollback_version, &finfo);
+        boot_trace(30u + slot_idx, (uint32_t)pst);
         if (pst == OTA_POLICY_OK)
         {
             uint8_t dummy_fail = 0;
             const uint32_t meta_addr = slot_meta_addr(slot_base);
+            boot_trace(40u + slot_idx, 0u);
             if (meta_addr != 0u)
             {
                 create_slot_metadata(slot_base, meta_addr, &dummy_fail, &meta,
                                      finfo.rollback);
             }
+            boot_trace(50u + slot_idx, 0u);
             printf("[BTLDR] Slot %c fresh signed image (rollback=%u) → jumping\r\n",
                    (slot_idx == 0u) ? 'A' : 'B', (unsigned)finfo.rollback);
             meta.min_rollback_version =
@@ -864,6 +935,7 @@ void bootloader_main(void)
     /* ── Golden restore ── */
     ota_image_info_t ginfo;
     memset(&ginfo, 0, sizeof(ginfo));
+    boot_trace(60u, 0u);
     printf("[BTLDR] Both slots invalid — attempting golden restore\r\n");
     if (golden_restore(meta.min_rollback_version, &ginfo))
     {
@@ -891,7 +963,12 @@ void bootloader_main(void)
     }
 
     /* ── Everything failed — halt ── */
+    boot_trace(99u, 0u);
     printf("[BTLDR] All boot paths exhausted — halting\r\n");
+#ifdef BOOTLOADER_TRACE
+    /* Bench-debug trace build: return to BOOTSEL so markers can be read. */
+    reset_usb_boot(0, 0);
+#endif
     meta.last_crc_result = CRC_RESULT_FAIL;
     boot_meta_write(&meta);
     {

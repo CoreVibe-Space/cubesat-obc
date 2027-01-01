@@ -60,10 +60,16 @@ fingerprint record at `0x10315000` (`--ota-fingerprint <64 hex>`). Use the
 fingerprint printed by the signing tool (or its `--fingerprint-file` output):
 
 ```bash
-# Out-of-band provisioning (same UF2 as the SL1 records)
+# Initial provisioning (same UF2 as the SL1 records)
 python3 scripts/provision.py image ~/secure/obc-01.bundle.json \
     --ota-fingerprint "$(cat artifacts/cubesat_obc_pico.ota_fingerprint.txt)" \
     --out ~/secure/provisioning.uf2
+
+# Add/rotate only the OTA fingerprint (does not touch SL1 keys, boot_id or
+# replay state; use this on an already-provisioned bench/OBC)
+python3 scripts/provision.py ota-key \
+    --fingerprint "$(cat artifacts/cubesat_obc_pico.ota_fingerprint.txt)" \
+    --out ~/secure/ota_key.uf2
 ```
 
 The fingerprint is the SHA-256 of the 64-byte raw public key (the same value
@@ -160,6 +166,14 @@ required; see [COMMAND_TRUST_MODEL.md](COMMAND_TRUST_MODEL.md)).
 
 - `FW_UPLOAD_START` → `FW_UPLOAD_CHUNK`×N → `FW_UPLOAD_VERIFY` →
   `FW_UPLOAD_COMMIT` (or `FW_UPLOAD_ABORT`).
+- SL1 command plaintext is limited to 224 bytes, but CSP v2 KISS framing
+  (6-byte header + 4-byte CRC + 32-byte SL1 overhead) caps reliable
+  `FW_UPLOAD_CHUNK` data at about 210 bytes per command in practice. Staging
+  is packed sequentially in receive order (any chunk size 1..256 is accepted;
+  the sum must equal `total_size`), so the uploader may use e.g. 200-byte
+  chunks over SL1 and the last chunk may be shorter. Over 9600-baud HC-12 a
+  full ~477 KB image takes roughly 15–20 minutes; negative verify cases can be
+  exercised with small signed fixtures.
 - `fw_upload_verify()` checks the staged CRC32, loads the provisioned OTA key
   fingerprint, verifies the signed image (signature + metadata + complete
   payload coverage) and rejects rollback versions below the persisted counter.
@@ -193,10 +207,26 @@ the matching OTA fingerprint, HC-12 link and ground station running SL1
 6. Record evidence (build hashes, key fingerprint, commands, logs) in
    `cubesat-project` issue #34.
 
-**Status at implementation time (2026-12-31):** host tests and Pico
-cross-build verified; HIL execution pending because no Pico 2W USB device was
-attached to this workstation (only the GS serial adapter). The scenario remains
-open under #34 until bench evidence is captured.
+**Bench results (Pico 2W + HC-12 + Arduino GS BRIDGE, 2026-12-31):**
+
+- Signed Slot A boot: bootloader verifies the sealed image (v2.0 rollback 1)
+  and the app boots with SL1 ready; `FW_BOOT_INFO` reports slot=1,
+  golden_valid=1.
+- Negative uploads over SL1 (200-byte chunks): unsigned fixture → VERIFY -3;
+  tampered image with valid CRC → -3; validly signed with an unprovisioned key
+  → -3; valid bench-key image (rollback 2) → VERIFY 0 then ABORT (no commit).
+- Full signed upload of a 477 KB image (v2.1 rollback 2, 2389 chunks with
+  per-chunk retry under ~10% radio frame loss) → VERIFY 0, COMMIT 0, Slot B
+  programmed; reboot boots Slot B (`current_slot=2`) and the bootloader
+  rejects Slot A (rollback 1 < counter 2).
+- Downgrade attempt: rollback-1 image → VERIFY -4 (`ROLLBACK REJECTED`).
+- Production build (BOOTLOADER_USB_DEBUG=OFF, BOOTLOADER_TRACE=OFF) with the
+  same test key boots Slot A with SL1 ready.
+
+Bench findings fixed in the same change set: bootloader FPU enable on custom
+reset, UART RX demux/KISS resync after a lost FEND, W25Q64 whole-operation
+mutex (staging corruption during concurrent telemetry writes), and slot
+metadata CRC-32 variant (ISO-HDLC, matching the bootloader).
 
 ## 8. Recovery notes
 
@@ -212,9 +242,11 @@ open under #34 until bench evidence is captured.
 
 ## 9. Memory / size notes (reference build, 2026-12-31)
 
-- Bootloader: `.text=47,264` B, `.bss=6,220` B, `.bin=45,220` B — fits the
-  64 KiB bootloader region (includes portable micro-ecc + SHA-256).
-- Firmware (unsigned `.bin`): 477,028 B; sealed image: 477,276 B (+248 B
+- Bootloader (production): `.bin=45,228` B — fits the 64 KiB bootloader
+  region (includes portable micro-ecc + SHA-256). Trace bench build is
+  45,900 B; a `BOOTLOADER_USB_DEBUG=ON` build pulls in tinyusb (~61.5 KB)
+  and did not boot reliably — keep USB debug off for real runs.
+- Firmware (unsigned `.bin`): 477,564 B; sealed image: 477,812 B (+248 B
   block) — fits the 512 KiB `MAX_IMAGE_SIZE` slot validation limit.
 - Vendored third-party: micro-ecc v1.2 (BSD-2-Clause) in
   `third_party/micro-ecc/` (see its `VENDORED.md`).

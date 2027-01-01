@@ -117,6 +117,11 @@ python3 scripts/provision.py image ~/secure/obc-01.bundle.json \
     --ota-fingerprint 3a46f31569fa52d5338bc770b5631444bae71bd1744dfaa80ea5970d0414afe7 \
     --out ~/secure/provisioning.uf2
 
+# Add/rotate only the OTA fingerprint (leaves SL1 records and boot_id intact)
+python3 scripts/provision.py ota-key \
+    --fingerprint 3a46f31569fa52d5338bc770b5631444bae71bd1744dfaa80ea5970d0414afe7 \
+    --out ~/secure/ota_key.uf2
+
 # Rotation: new primary + old secondary (max 2 active key_ids)
 python3 scripts/provision.py image ~/secure/obc-01-new.bundle.json \
     --secondary ~/secure/obc-01-old.bundle.json --out ~/secure/provisioning.uf2

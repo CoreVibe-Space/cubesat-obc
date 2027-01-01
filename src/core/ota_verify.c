@@ -12,6 +12,13 @@
 
 #include <string.h>
 
+#ifdef BOOTLOADER_TRACE
+extern void bootloader_trace_hook(uint32_t tag, uint32_t value);
+#define OTA_VERIFY_TRACE(tag, value) bootloader_trace_hook((tag), (value))
+#else
+#define OTA_VERIFY_TRACE(tag, value) ((void)0)
+#endif
+
 /* PICOBIN format constants (see pico-sdk boot/picobin.h). */
 #define PICOBIN_MARKER_START 0xffffded3u
 #define PICOBIN_MARKER_END 0xab123579u
@@ -379,6 +386,7 @@ static ota_verify_status_t hash_payload(void *ctx, ota_read_fn read_fn,
                                         const parsed_block_t *parsed, const uint8_t *block,
                                         uint8_t digest[OTA_SHA256_DIGEST_SIZE])
 {
+  OTA_VERIFY_TRACE(90u, parsed->payload_size);
   ota_sha256_ctx_t sha;
   ota_sha256_init(&sha);
 
@@ -406,15 +414,34 @@ static ota_verify_status_t hash_payload(void *ctx, ota_read_fn read_fn,
       uint8_t chunk[OTA_VERIFY_CHUNK_BYTES];
       const uint32_t take =
           (remaining > OTA_VERIFY_CHUNK_BYTES) ? OTA_VERIFY_CHUNK_BYTES : remaining;
+      const bool first_chunk = (hashed_payload == 0u);
+      if (first_chunk)
+      {
+        OTA_VERIFY_TRACE(96u, take);
+      }
       if (read_fn(ctx, payload_offset, chunk, take) != 0)
       {
         return OTA_VERIFY_ERR_READ;
       }
+      if (first_chunk)
+      {
+        OTA_VERIFY_TRACE(97u, 0u);
+      }
       ota_sha256_update(&sha, chunk, take);
+      if (first_chunk)
+      {
+        OTA_VERIFY_TRACE(98u, 0u);
+      }
       payload_offset += take;
       hashed_payload += take;
       remaining -= take;
+      if ((hashed_payload == 1024u) || (hashed_payload == 102400u) ||
+          (hashed_payload == 307200u) || (hashed_payload == 460800u))
+      {
+        OTA_VERIFY_TRACE(92u, hashed_payload);
+      }
     }
+    OTA_VERIFY_TRACE(91u, hashed_payload);
   }
 
   if (hashed_payload != parsed->payload_size)
@@ -422,8 +449,11 @@ static ota_verify_status_t hash_payload(void *ctx, ota_read_fn read_fn,
     return OTA_VERIFY_ERR_LOAD_MAP;
   }
 
+  OTA_VERIFY_TRACE(93u, 0u);
   ota_sha256_update(&sha, block, parsed->hash_words * 4u);
+  OTA_VERIFY_TRACE(94u, 0u);
   ota_sha256_final(&sha, digest);
+  OTA_VERIFY_TRACE(95u, 0u);
   return OTA_VERIFY_OK;
 }
 
@@ -448,11 +478,13 @@ ota_verify_status_t ota_verify_reader(void *ctx, ota_read_fn read_fn, uint32_t t
     return OTA_VERIFY_ERR_BLOCK_FORMAT;
   }
 
+  OTA_VERIFY_TRACE(80u, total_size);
   uint8_t tail[12];
   if (read_fn(ctx, total_size - (uint32_t)sizeof(tail), tail, (uint32_t)sizeof(tail)) != 0)
   {
     return OTA_VERIFY_ERR_READ;
   }
+  OTA_VERIFY_TRACE(81u, 0u);
   const uint32_t last_header = rd32le(tail);
   const uint32_t end_marker = rd32le(tail + 8);
   if (end_marker != PICOBIN_MARKER_END)
@@ -477,6 +509,7 @@ ota_verify_status_t ota_verify_reader(void *ctx, ota_read_fn read_fn, uint32_t t
   {
     return OTA_VERIFY_ERR_READ;
   }
+  OTA_VERIFY_TRACE(82u, block_size);
   if (rd32le(block + ((block_words - 1u) * 4u)) != PICOBIN_MARKER_END)
   {
     return OTA_VERIFY_ERR_BLOCK_FORMAT;
@@ -488,13 +521,16 @@ ota_verify_status_t ota_verify_reader(void *ctx, ota_read_fn read_fn, uint32_t t
 
   parsed_block_t parsed;
   ota_verify_status_t st = parse_block(block, block_words, total_size, &parsed);
+  OTA_VERIFY_TRACE(83u, (uint32_t)st);
   if (st != OTA_VERIFY_OK)
   {
     return st;
   }
 
   uint8_t digest[OTA_SHA256_DIGEST_SIZE];
+  OTA_VERIFY_TRACE(84u, 0u);
   st = hash_payload(ctx, read_fn, &parsed, block, digest);
+  OTA_VERIFY_TRACE(85u, (uint32_t)st);
   if (st != OTA_VERIFY_OK)
   {
     return st;
@@ -502,18 +538,25 @@ ota_verify_status_t ota_verify_reader(void *ctx, ota_read_fn read_fn, uint32_t t
 
   if (parsed.has_hash_value && (memcmp(digest, parsed.hash_value, OTA_VERIFY_HASH_SIZE) != 0))
   {
+    OTA_VERIFY_TRACE(86u, 1u);
     return OTA_VERIFY_ERR_HASH_VALUE;
   }
 
   uint8_t pubkey_fp[OTA_VERIFY_FINGERPRINT_SIZE];
+  OTA_VERIFY_TRACE(86u, 2u);
   ota_verify_fingerprint(parsed.pubkey, pubkey_fp);
   if (memcmp(pubkey_fp, trusted_fp, OTA_VERIFY_FINGERPRINT_SIZE) != 0)
   {
+    OTA_VERIFY_TRACE(86u, 3u);
     return OTA_VERIFY_ERR_FINGERPRINT;
   }
 
-  if (uECC_verify(parsed.pubkey, digest, OTA_SHA256_DIGEST_SIZE, parsed.signature,
-                  uECC_secp256k1()) != 1)
+  OTA_VERIFY_TRACE(87u, 0u);
+  const int ecc_ok =
+      uECC_verify(parsed.pubkey, digest, OTA_SHA256_DIGEST_SIZE, parsed.signature,
+                  uECC_secp256k1());
+  OTA_VERIFY_TRACE(88u, (uint32_t)ecc_ok);
+  if (ecc_ok != 1)
   {
     return OTA_VERIFY_ERR_SIGNATURE;
   }

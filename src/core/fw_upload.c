@@ -15,7 +15,8 @@
 
 #include "boot_info.h"
 #include "boot_meta.h"
-#include "csp/csp_crc32.h" /* CSP CRC32 implementation */
+#include "crc32.h"          /* CRC-32/ISO-HDLC for slot metadata (bootloader) */
+#include "csp/csp_crc32.h" /* CSP CRC32 (CRC-32C) for upload protocol */
 #include "internal_flash_layout.h"
 #include "ota_key.h"
 #include "ota_verify.h"
@@ -27,6 +28,7 @@
 
 #ifdef PICO_BUILD
   #include "hardware/flash.h"
+  #include "hardware/sync.h"
   #include "pico/stdlib.h"
   #include "w25q64.h"
 #endif
@@ -41,55 +43,7 @@ static fw_upload_status_t s_upload;
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-#ifdef PICO_BUILD
-
-/**
- * @brief Program internal flash from a buffer.
- *
- * Uses SDK flash_range_erase() + flash_range_program().  The SDK
- * functions are executed from SRAM (core 0 only).
- *
- * @param flash_offset  Internal flash offset relative to XIP_BASE.
- * @param data          Source data (must be 256-byte aligned).
- * @param count         Number of bytes to program (must be 256-byte aligned).
- * @return 0 on success, -1 on failure.
- */
-static int program_internal_flash(uint32_t flash_offset, const uint8_t *data, uint32_t count)
-{
-  if (count == 0 || (count % FLASH_PAGE_SIZE) != 0)
-  {
-    return -1;
-  }
-
-  /* Erase the target region */
-  flash_range_erase(flash_offset, count);
-
-  /* Program in page-sized chunks */
-  for (uint32_t off = 0; off < count; off += FLASH_PAGE_SIZE)
-  {
-    flash_range_program(flash_offset + off, data + off, FLASH_PAGE_SIZE);
-  }
-
-  return 0;
-}
-
-/**
- * @brief Read the entire staging buffer from W25Q64 into a heap buffer.
- *
- * @param[out] buf   Output buffer (must be at least total_size bytes).
- * @param total_size  Number of bytes to read.
- * @return 0 on success, -1 on W25Q64 error.
- */
-static int read_staging(uint8_t *buf, uint32_t total_size)
-{
-  if (w25q64_read(FW_STAGING_OFFSET, buf, total_size) != W25Q64_OK)
-  {
-    return -1;
-  }
-  return 0;
-}
-
-#else
+#ifndef PICO_BUILD
 
 /* Host build: in-memory staging used by unit tests (no W25Q64). */
 static uint8_t s_host_staging[FW_UPLOAD_MAX_IMAGE_SIZE];
@@ -197,11 +151,23 @@ int fw_upload_write_chunk(uint32_t seq, const uint8_t *data, uint32_t len)
     return -2;
   }
 
+  /* Reject chunks that would exceed the declared total image size. */
+  if ((len == 0u) || (len > (s_upload.total_size - s_upload.received)))
+  {
+    printf("[FW_UPLOAD] ERROR: chunk length %lu exceeds remaining %lu\n", (unsigned long)len,
+           (unsigned long)(s_upload.total_size - s_upload.received));
+    return -2;
+  }
+
   (void)data; /* Used only inside PICO_BUILD (W25Q64 write) */
 
+  /* Staging is packed sequentially at the received byte offset, so chunks
+   * may be smaller than FW_UPLOAD_CHUNK_SIZE (required over SL1, whose
+   * plaintext limit is 224 bytes: 1 cmd_id + 4 seq + up to 219 data bytes). */
+  const uint32_t write_off = s_upload.received;
 #ifdef PICO_BUILD
   /* Write to W25Q64 staging */
-  if (w25q64_write_page(FW_STAGING_OFFSET + seq * FW_UPLOAD_CHUNK_SIZE, data, len) != W25Q64_OK)
+  if (w25q64_write_page(FW_STAGING_OFFSET + write_off, data, len) != W25Q64_OK)
   {
     printf("[FW_UPLOAD] ERROR: staging write failed at chunk %lu\n", (unsigned long)seq);
     s_upload.state = FW_STATE_FAILED;
@@ -210,17 +176,13 @@ int fw_upload_write_chunk(uint32_t seq, const uint8_t *data, uint32_t len)
 #else
   /* Host build: mirror the chunk into the in-memory staging buffer. */
   {
-    const uint32_t off = seq * FW_UPLOAD_CHUNK_SIZE;
-    if (((data == NULL) && (len > 0u)) || (off > FW_UPLOAD_MAX_IMAGE_SIZE) ||
-        (len > (FW_UPLOAD_MAX_IMAGE_SIZE - off)))
+    if (((data == NULL)) || (write_off > FW_UPLOAD_MAX_IMAGE_SIZE) ||
+        (len > (FW_UPLOAD_MAX_IMAGE_SIZE - write_off)))
     {
       s_upload.state = FW_STATE_FAILED;
       return -1;
     }
-    if (len > 0u)
-    {
-      memcpy(&s_host_staging[off], data, len);
-    }
+    memcpy(&s_host_staging[write_off], data, len);
   }
 #endif
 
@@ -346,74 +308,86 @@ int fw_upload_commit(void)
     return -1;
   }
 
-  /* Allocate SRAM buffer for the image */
-  uint32_t image_size = s_upload.total_size;
-  /* Round up to FLASH_PAGE_SIZE (256 B) alignment */
-  uint32_t aligned_size = (image_size + FLASH_PAGE_SIZE - 1) & ~(FLASH_PAGE_SIZE - 1);
+  /* Stream from W25Q64 staging: never allocate the full image in the
+   * FreeRTOS heap (a ~477 KB image exceeds the 128 KB heap). */
+  const uint32_t image_size = s_upload.total_size;
+  /* Erase/program alignment: erase is sector aligned, program is page aligned. */
+  const uint32_t aligned_size =
+      (image_size + FLASH_SECTOR_SIZE - 1u) & ~(FLASH_SECTOR_SIZE - 1u);
 
-  uint8_t *buf = (uint8_t *)malloc(aligned_size);
-  if (!buf)
-  {
-    printf("[FW_UPLOAD] ERROR: OOM for commit buffer (%lu bytes)\n", (unsigned long)aligned_size);
-    s_upload.state = FW_STATE_FAILED;
-    return -1;
-  }
-
-  /* Read staging from W25Q64 */
-  if (read_staging(buf, image_size) != 0)
-  {
-    printf("[FW_UPLOAD] ERROR: staging read failed\n");
-    free(buf);
-    s_upload.state = FW_STATE_FAILED;
-    return -1;
-  }
-
-  /* Re-check the staged CRC before programming (staging must not change
-   * between verification and commit). */
+  /* Re-check the staged CRC before erasing anything (staging must not change
+   * between verification and commit), and compute the slot metadata CRC with
+   * the bootloader's CRC-32/ISO-HDLC. The upload protocol's expected_crc is
+   * CRC-32C (csp_crc32), while bootloader validate_slot() compares the slot
+   * metadata crc32 against crc32_compute() (PKZIP/Ethernet), so the stored
+   * metadata value must be computed with that same function. */
+  uint32_t slot_metadata_crc = 0u;
   {
     csp_crc32_t crc_check;
     csp_crc32_init(&crc_check);
-    csp_crc32_update(&crc_check, buf, image_size);
+    uint32_t crc_iso = crc32_init();
+    uint8_t chunk[FW_UPLOAD_CHUNK_SIZE];
+    uint32_t off = 0u;
+    while (off < image_size)
+    {
+      const uint32_t take =
+          ((image_size - off) > FW_UPLOAD_CHUNK_SIZE) ? FW_UPLOAD_CHUNK_SIZE : (image_size - off);
+      if (staging_read(NULL, off, chunk, take) != 0)
+      {
+        printf("[FW_UPLOAD] ERROR: staging read failed during commit\n");
+        s_upload.state = FW_STATE_FAILED;
+        return -1;
+      }
+      csp_crc32_update(&crc_check, chunk, take);
+      crc_iso = crc32_update(crc_iso, chunk, take);
+      off += take;
+    }
+    slot_metadata_crc = crc32_finalize(crc_iso);
     if (csp_crc32_final(&crc_check) != s_upload.expected_crc)
     {
       printf("[FW_UPLOAD] ERROR: staged image changed after verification\n");
-      free(buf);
       s_upload.state = FW_STATE_FAILED;
       return -1;
     }
   }
 
-  /* Zero-pad to aligned size */
-  if (aligned_size > image_size)
-  {
-    memset(buf + image_size, 0xFF, aligned_size - image_size);
-  }
-
   printf("[FW_UPLOAD] COMMIT: programming slot at 0x%08lX (%lu bytes)\n", (unsigned long)slot_base,
          (unsigned long)aligned_size);
 
-  /* Program internal flash (blocking, interrupts disabled inside SDK) */
-  uint32_t flash_offset = slot_base - INTERNAL_FLASH_BASE;
-  int ret = program_internal_flash(flash_offset, buf, aligned_size);
-
-  if (ret != 0)
+  const uint32_t flash_offset = slot_base - INTERNAL_FLASH_BASE;
   {
-    printf("[FW_UPLOAD] ERROR: flash programming failed\n");
-    free(buf);
-    s_upload.state = FW_STATE_FAILED;
-    return -1;
+    const uint32_t ints = save_and_disable_interrupts();
+    flash_range_erase(flash_offset, aligned_size);
+    restore_interrupts(ints);
   }
 
-  /* Update slot metadata with new CRC and size */
+  /* Program in 256-byte pages, reading each page from staging. */
+  uint8_t page[FLASH_PAGE_SIZE];
+  for (uint32_t off = 0u; off < aligned_size; off += FLASH_PAGE_SIZE)
   {
-    csp_crc32_t crc_ctx;
-    csp_crc32_init(&crc_ctx);
-    csp_crc32_update(&crc_ctx, buf, image_size);
-    uint32_t crc = csp_crc32_final(&crc_ctx);
+    memset(page, 0xFF, sizeof(page));
+    if (off < image_size)
+    {
+      const uint32_t remain = image_size - off;
+      const uint32_t take = (remain > FLASH_PAGE_SIZE) ? FLASH_PAGE_SIZE : remain;
+      if (staging_read(NULL, off, page, take) != 0)
+      {
+        printf("[FW_UPLOAD] ERROR: staging read failed at page %lu\n", (unsigned long)off);
+        s_upload.state = FW_STATE_FAILED;
+        return -1;
+      }
+    }
+    const uint32_t ints = save_and_disable_interrupts();
+    flash_range_program(flash_offset + off, page, FLASH_PAGE_SIZE);
+    restore_interrupts(ints);
+  }
 
+  /* Update slot metadata with the verified slot CRC (CRC-32/ISO-HDLC, as
+   * checked by the bootloader), size and rollback version. */
+  {
     slot_metadata_t sm;
     memset(&sm, 0, sizeof(sm));
-    sm.crc32 = crc;
+    sm.crc32 = slot_metadata_crc;
     sm.image_size = image_size;
     sm.version = (uint32_t)s_upload.image_rollback;
     sm.slot_status = 1;
@@ -425,23 +399,23 @@ int fw_upload_commit(void)
 
     if (meta_addr != 0)
     {
-      uint8_t sector_buf[FLASH_SECTOR_SIZE] __attribute__((aligned(4)));
+      static uint8_t sector_buf[FLASH_SECTOR_SIZE] __attribute__((aligned(4)));
       memcpy(sector_buf, (const void *)FMM_METADATA_BASE, FLASH_SECTOR_SIZE);
       memcpy(sector_buf + (meta_addr - FMM_METADATA_BASE), &sm, sizeof(sm));
 
-      uint32_t flash_off = FMM_METADATA_BASE - INTERNAL_FLASH_BASE;
+      const uint32_t flash_off = FMM_METADATA_BASE - INTERNAL_FLASH_BASE;
+      const uint32_t ints = save_and_disable_interrupts();
       flash_range_erase(flash_off, FLASH_SECTOR_SIZE);
       for (uint32_t off = 0; off < FLASH_SECTOR_SIZE; off += FLASH_PAGE_SIZE)
       {
         flash_range_program(flash_off + off, sector_buf + off, FLASH_PAGE_SIZE);
       }
+      restore_interrupts(ints);
     }
 
     printf("[FW_UPLOAD] COMMIT: slot %u programmed, CRC=0x%08lX, size=%lu\n", s_upload.target_slot,
-           (unsigned long)crc, (unsigned long)image_size);
+           (unsigned long)sm.crc32, (unsigned long)image_size);
   }
-
-  free(buf);
 #endif
 
   /* Only after a successful commit: advance the persisted anti-rollback
