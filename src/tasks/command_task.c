@@ -1,6 +1,7 @@
 #include "command_task.h"
 
 #include "FreeRTOS.h"
+#include "actuator_output.h"
 #include "bh1750.h"
 #include "boot_info.h"
 #include "data_layer.h"
@@ -68,6 +69,57 @@ _Static_assert(COMMAND_PORT <= CSP_PORT_MAX_BIND, "CSP_PORT_MAX_BIND must cover 
   #include "uart_rx_demux.h"
 #endif
 
+/* ── RW_TEST bench override (shared by text and CSP/SL1 paths) ── *
+ * Drives one reaction-wheel axis at a fixed signed duty in
+ * FM_DIAGNOSTIC for HW-017 bench validation. Controller writes for that
+ * axis are suppressed while the override is active; it is cleared on
+ * timeout, RW_TEST STOP, mode exit, or SAFE outputs. */
+
+#define RW_TEST_TIMEOUT_MS 3000u
+
+static bool s_rw_test_active = false;
+static TickType_t s_rw_test_deadline = 0;
+
+static void rw_test_check_timeout(void)
+{
+  if (s_rw_test_active && (int32_t)(xTaskGetTickCount() - s_rw_test_deadline) >= 0)
+  {
+    s_rw_test_active = false;
+    actuator_output_rw_bench_stop();
+#ifdef PICO_BUILD
+    uart1_puts_safe("[CMD] RW_TEST: timeout, stopped\r\n");
+#endif
+  }
+}
+
+/* Apply a bench override on a 1-based axis. Returns 0 on success, 1 on an
+ * invalid axis, 2 when the mode is not DIAGNOSTIC, 3 when the RW outputs are
+ * not active. */
+static uint8_t rw_test_apply(uint8_t axis1, float value)
+{
+  if ((axis1 < 1u) || (axis1 > 3u))
+  {
+    return 1u;
+  }
+  if (fmm_get_mode() != FM_DIAGNOSTIC)
+  {
+    return 2u;
+  }
+  if (!actuator_output_rw_bench_set((uint8_t)(axis1 - 1u), value))
+  {
+    return 3u;
+  }
+  s_rw_test_active = true;
+  s_rw_test_deadline = xTaskGetTickCount() + pdMS_TO_TICKS(RW_TEST_TIMEOUT_MS);
+  return 0u;
+}
+
+static void rw_test_stop(void)
+{
+  actuator_output_rw_bench_stop();
+  s_rw_test_active = false;
+}
+
 /* ================================================================ *
  *  TEXT COMMAND DISPATCH — Table-driven command handler             *
  * ================================================================ */
@@ -114,6 +166,7 @@ static void cmd_solar_test(const char *cmd);
 static void cmd_sht31_test(const char *cmd);
 static void cmd_deployclear(const char *cmd);
 static void cmd_deploy(const char *cmd);
+static void cmd_rw_test(const char *cmd);
 
 /* ── Dispatch table ─────────────────────────────────────────────
  *
@@ -145,6 +198,7 @@ static const command_entry_t s_command_table[] = {
     {"SHT31_TEST", 10, cmd_sht31_test},
     {"RTC_TEST", 8, cmd_rtc_test},
     {"SETTIME ", 8, cmd_settime},
+    {"RW_TEST", 7, cmd_rw_test},
     /* ── GPS (GPSSTATS before GPS) ── */
     {"GPSSTATS", 7, cmd_gpsstats},
     {"CAPTURE", 7, cmd_capture},
@@ -501,6 +555,8 @@ static void cmd_help(const char *cmd)
   uart1_write_unsafe("[CMD] RTC_TEST            test DS3231 RTC\r\n");
   uart1_write_unsafe("[CMD] POWER_TEST          test INA219 bus power\r\n");
   uart1_write_unsafe("[CMD] SOLAR_TEST          test solar panel ADC\r\n");
+  uart1_write_unsafe("[CMD] RW_TEST <axis 1-3> <cmd -1..1>  bench RW duty (DIAGNOSTIC, 3 s)\r\n");
+  uart1_write_unsafe("[CMD] RW_TEST STOP        clear bench RW overrides\r\n");
   uart1_write_unsafe("[CMD] ── Misc ──\r\n");
   uart1_write_unsafe("[CMD] LOG [n]             dump recent event log (1-16, default 8)\r\n");
   uart1_write_unsafe("[CMD] SETTIME YYYY MM DD HH MM SS   set RTC\r\n");
@@ -841,6 +897,65 @@ static void cmd_sht31_test(const char *cmd)
   uart1_puts_safe(buf);
 }
 
+/* ── RW_TEST (bench only) ─────────────────────────────────────── */
+
+static void cmd_rw_test(const char *cmd)
+{
+  const char *arg = cmd + 7;
+  while (*arg == ' ')
+  {
+    arg++;
+  }
+
+  if (strcasecmp(arg, "STOP") == 0)
+  {
+    rw_test_stop();
+    uart1_puts_safe("[CMD] RW_TEST: stopped\r\n");
+    return;
+  }
+
+  char *end = NULL;
+  errno = 0;
+  long axis = strtol(arg, &end, 10);
+  if (end == arg || errno == ERANGE || axis < 1 || axis > 3 || *end != ' ')
+  {
+    uart1_puts_safe("[CMD] RW_TEST usage: RW_TEST <axis 1-3> <cmd -1..1> | RW_TEST STOP\r\n");
+    return;
+  }
+
+  const char *value_arg = end + 1;
+  char *vend = NULL;
+  float value = strtof(value_arg, &vend);
+  if (vend == value_arg || *vend != '\0')
+  {
+    uart1_puts_safe("[CMD] RW_TEST usage: RW_TEST <axis 1-3> <cmd -1..1> | RW_TEST STOP\r\n");
+    return;
+  }
+
+  uint8_t result = rw_test_apply((uint8_t)axis, value);
+  if (result == 2u)
+  {
+    uart1_puts_safe("[CMD] RW_TEST: requires DIAGNOSTIC mode\r\n");
+    return;
+  }
+  if (result == 3u)
+  {
+    uart1_puts_safe("[CMD] RW_TEST: outputs not active\r\n");
+    return;
+  }
+  if (result != 0u)
+  {
+    uart1_puts_safe("[CMD] RW_TEST usage: RW_TEST <axis 1-3> <cmd -1..1> | RW_TEST STOP\r\n");
+    return;
+  }
+
+  char buf[80];
+  snprintf(buf, sizeof(buf), "[CMD] RW_TEST: axis=%ld cmd=%.2f (%u ms)\r\n", axis, (double)value,
+           (unsigned)RW_TEST_TIMEOUT_MS);
+  uart1_puts_safe(buf);
+  printf("[command_task] Text command: RW_TEST axis=%ld cmd=%.2f\r\n", axis, (double)value);
+}
+
 /* ── Deploy ───────────────────────────────────────────────────── */
 
 static void cmd_deployclear(const char *cmd)
@@ -916,6 +1031,7 @@ static const command_desc_t s_csp_commands[] = {
     {CMD_GPS_RESET_STATS, "GPS_RESET_STATS", 1, 1, CMD_ACCESS_AUTHENTICATED},
     {CMD_TELEMETRY_DUMP, "TELEMETRY_DUMP", 1, 5, CMD_ACCESS_AUTHENTICATED},
     {CMD_DEPLOY, "DEPLOY", 1, 1, CMD_ACCESS_AUTHENTICATED},
+    {CMD_RW_TEST, "RW_TEST", 3, 3, CMD_ACCESS_AUTHENTICATED},
     {CMD_FW_UPLOAD_START, "FW_UPLOAD_START", 1 + sizeof(fw_upload_start_req_t),
      1 + sizeof(fw_upload_start_req_t), CMD_ACCESS_AUTHENTICATED},
     {CMD_FW_UPLOAD_CHUNK, "FW_UPLOAD_CHUNK", 1 + sizeof(uint32_t) + 1,
@@ -1320,6 +1436,40 @@ void process_command_packet_authorized(csp_conn_t *conn, csp_packet_t *packet, b
     break;
   }
 
+  case CMD_RW_TEST:
+  {
+    /* payload: axis (0 = STOP, 1..3) + signed int8 command percent (-100..100) */
+    const uint8_t axis = cmd->payload[0];
+    const int percent_raw = (int)(int8_t)cmd->payload[1];
+    uint8_t result = 0;
+
+    printf("[command_task] Executing RW_TEST axis=%u percent=%d\n", (unsigned int)axis,
+           percent_raw);
+    if (axis == 0u)
+    {
+      rw_test_stop();
+    }
+    else
+    {
+      int percent = percent_raw;
+      if (percent < -100)
+      {
+        percent = -100;
+      }
+      else if (percent > 100)
+      {
+        percent = 100;
+      }
+      result = rw_test_apply(axis, (float)percent / 100.0f);
+    }
+
+    packet->length = 2;
+    packet->data[1] = result;
+    command_send_response(conn, packet);
+    packet = NULL;
+    break;
+  }
+
   /* ── Firmware upload ─────────────────────────────────────────────── */
   case CMD_FW_UPLOAD_START:
   {
@@ -1478,6 +1628,7 @@ void vCommandTask(void *pvParameters)
         process_text_command(text_line);
       }
     }
+    rw_test_check_timeout();
 #endif
 
     // 3. Accept a connection

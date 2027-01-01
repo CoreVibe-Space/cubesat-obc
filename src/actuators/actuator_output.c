@@ -39,6 +39,19 @@ static volatile bool s_rw_active = false;
 static volatile bool s_mtq_active = false;
 static volatile bool s_safe_latched = false;
 
+/* Bench override (RW_TEST): per-axis fixed command that suppresses
+ * controller writes until the group is disabled or SAFE is applied.
+ * actuator_output_rw_bench_stop() zeroes the axis but keeps the latch. */
+static volatile bool s_rw_bench_active[3] = {false, false, false};
+
+static void rw_bench_reset(void)
+{
+  for (uint8_t i = 0; i < 3; i++)
+  {
+    s_rw_bench_active[i] = false;
+  }
+}
+
 typedef void (*pwm_set_duty_fn)(uint8_t axis, float duty_cycle);
 
 /* Translate a signed normalised command into DIR level + PWM duty. */
@@ -87,6 +100,10 @@ static void rw_group_apply(bool active)
     pwm_hal_rw_set_duty(i, 0.0f);
     pwm_hal_rw_enable(i, active);
   }
+  if (!active)
+  {
+    rw_bench_reset();
+  }
   s_rw_active = active;
 }
 
@@ -121,6 +138,7 @@ int actuator_output_init(void)
   s_rw_active = false;
   s_mtq_active = false;
   s_safe_latched = false;
+  rw_bench_reset();
 
   return (rw_rc == 0 && mtq_rc == 0) ? 0 : -1;
 }
@@ -148,6 +166,7 @@ void safety_outputs_apply(void)
 
   s_rw_active = false;
   s_mtq_active = false;
+  rw_bench_reset();
 }
 
 void actuator_output_mode_apply(flight_mode_t mode)
@@ -215,7 +234,58 @@ void actuator_output_rw_set(uint8_t axis, float command)
   {
     return;
   }
+  if (s_rw_bench_active[axis])
+  {
+    return; /* bench override owns this axis until cleared or expired */
+  }
   command_axis(s_rw_dir_pins[axis], axis, command, pwm_hal_rw_set_duty);
+}
+
+bool actuator_output_rw_bench_set(uint8_t axis, float command)
+{
+  if (axis >= ACTUATOR_AXES || s_safe_latched || !s_rail_enabled || !s_rw_active)
+  {
+    return false;
+  }
+  if (!isfinite(command))
+  {
+    command = 0.0f;
+  }
+  if (command > 1.0f)
+  {
+    command = 1.0f;
+  }
+  else if (command < -1.0f)
+  {
+    command = -1.0f;
+  }
+  /* The first bench command claims every RW axis at zero so the attitude
+   * controller cannot drive any motor while the bench holds control. */
+  for (uint8_t i = 0; i < ACTUATOR_AXES; i++)
+  {
+    if (!s_rw_bench_active[i])
+    {
+      s_rw_bench_active[i] = true;
+      command_axis(s_rw_dir_pins[i], i, 0.0f, pwm_hal_rw_set_duty);
+    }
+  }
+  command_axis(s_rw_dir_pins[axis], axis, command, pwm_hal_rw_set_duty);
+  return true;
+}
+
+void actuator_output_rw_bench_stop(void)
+{
+  for (uint8_t i = 0; i < ACTUATOR_AXES; i++)
+  {
+    if (!s_rw_bench_active[i])
+    {
+      continue;
+    }
+    if (!s_safe_latched && s_rail_enabled && s_rw_active)
+    {
+      command_axis(s_rw_dir_pins[i], i, 0.0f, pwm_hal_rw_set_duty);
+    }
+  }
 }
 
 void actuator_output_mtq_set(uint8_t axis, float command)
