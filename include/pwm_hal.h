@@ -3,7 +3,8 @@
  * @brief PWM Hardware Abstraction Layer for reaction wheels and magnetorquers.
  *
  * Provides a platform-independent PWM interface using the Pico SDK hardware_pwm
- * API, targeting 25 kHz operation (above audible range) for motor control.
+ * API at PWM_HZ for motor control (2 kHz bench setting for the L298N
+ * H-bridge; L298N practical range is about 1-5 kHz).
  *
  * Platform implementations:
  *   Host / unit-test  : stub implementations (no-ops)
@@ -25,7 +26,7 @@ extern "C"
 {
 #endif
 
-#define PWM_HZ 25000
+#define PWM_HZ 2000
 
   int pwm_hal_rw_init(void);
 

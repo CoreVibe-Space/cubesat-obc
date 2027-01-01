@@ -3,10 +3,28 @@
 #include "pico_pins.h"
 
 #ifdef PICO_BUILD
+  #include "hardware/clocks.h"
   #include "hardware/gpio.h"
   #include "hardware/pwm.h"
 
   #define PWM_WRAP 65535u
+
+/* Program a pin as PWM at PWM_HZ with 0 % duty.
+ * f_pwm = clk_sys / (clkdiv * (PWM_WRAP + 1)), so derive clkdiv from clk_sys
+ * to keep the period correct for any PWM_HZ / system clock. */
+static void pwm_init_pin(uint pin)
+{
+  gpio_set_function(pin, GPIO_FUNC_PWM);
+
+  uint slice_num = pwm_gpio_to_slice_num(pin);
+  pwm_config cfg = pwm_get_default_config();
+  float clkdiv = (float)((double)clock_get_hz(clk_sys) / ((double)PWM_HZ * (PWM_WRAP + 1u)));
+  pwm_config_set_clkdiv(&cfg, clkdiv);
+  pwm_config_set_wrap(&cfg, PWM_WRAP);
+  pwm_init(slice_num, &cfg, true);
+
+  pwm_set_gpio_level(pin, 0);
+}
 
 static uint16_t rw_duty[3] = {0, 0, 0};
 static uint16_t mtq_duty[3] = {0, 0, 0};
@@ -27,16 +45,7 @@ int pwm_hal_rw_init(void)
 {
   for (uint8_t i = 0; i < 3; i++)
   {
-    uint pin = rw_pins[i];
-    gpio_set_function(pin, GPIO_FUNC_PWM);
-
-    uint slice_num = pwm_gpio_to_slice_num(pin);
-    pwm_config cfg = pwm_get_default_config();
-    pwm_config_set_clkdiv(&cfg, 76.1875f);
-    pwm_config_set_wrap(&cfg, PWM_WRAP);
-    pwm_init(slice_num, &cfg, true);
-
-    pwm_set_gpio_level(pin, 0);
+    pwm_init_pin(rw_pins[i]);
   }
   return 0;
 }
@@ -82,16 +91,7 @@ int pwm_hal_mtq_init(void)
 {
   for (uint8_t i = 0; i < 3; i++)
   {
-    uint pin = mtq_pins[i];
-    gpio_set_function(pin, GPIO_FUNC_PWM);
-
-    uint slice_num = pwm_gpio_to_slice_num(pin);
-    pwm_config cfg = pwm_get_default_config();
-    pwm_config_set_clkdiv(&cfg, 76.1875f);
-    pwm_config_set_wrap(&cfg, PWM_WRAP);
-    pwm_init(slice_num, &cfg, true);
-
-    pwm_set_gpio_level(pin, 0);
+    pwm_init_pin(mtq_pins[i]);
   }
   return 0;
 }

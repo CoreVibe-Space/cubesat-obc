@@ -17,7 +17,7 @@
 #define RW_MAX_OMEGA_RPM 4000.0f
 #define RW_INERTIA 0.001f
 
-#define PWM_HZ 25000
+#define PWM_HZ 2000 /* L298N bench H-bridge (practical range ~1-5 kHz) */
 
 /** Minimum dwell time in FM_SAFE before a ground-commanded exit is accepted [ms]. */
 #define FMM_SAFE_MIN_DWELL_MS 5000u
