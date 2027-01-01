@@ -33,26 +33,27 @@ extern "C"
 #define CRC_RESULT_NO_META 3u
 
   /* ------------------------------------------------------------------ */
-  /* Boot metadata structure (24 bytes)                                  */
+  /* Boot metadata structure (32 bytes)                                  */
   /* ------------------------------------------------------------------ */
 
   typedef struct __attribute__((packed))
   {
-    uint32_t magic;          /**< BOOT_META_MAGIC                    */
-    uint8_t current_slot;    /**< 0=Slot A, 1=Slot B                */
-    uint8_t slot_a_failures; /**< Consecutive boot failures Slot A  */
-    uint8_t slot_b_failures; /**< Consecutive boot failures Slot B  */
-    uint8_t boot_reason;     /**< POST code reason                  */
-    uint32_t timestamp;      /**< Boot timestamp (0 if not avail)   */
-    uint32_t last_jump_addr; /**< Last successful jump address      */
-    uint8_t last_crc_result; /**< CRC_RESULT_*                      */
-    uint8_t fsw_confirmed;   /**< 1 if FSW confirmed successful boot*/
-    uint8_t reset_cause;     /**< RP2350 reset cause (RAW reason)   */
-    uint8_t _pad[1];         /**< Reserved                          */
-    uint32_t crc32;          /**< CRC32 over magic.._pad fields     */
+    uint32_t magic;              /**< BOOT_META_MAGIC                    */
+    uint8_t current_slot;        /**< 0=Slot A, 1=Slot B                */
+    uint8_t slot_a_failures;     /**< Consecutive boot failures Slot A  */
+    uint8_t slot_b_failures;     /**< Consecutive boot failures Slot B  */
+    uint8_t boot_reason;         /**< POST code reason                  */
+    uint32_t timestamp;          /**< Boot timestamp (0 if not avail)   */
+    uint32_t last_jump_addr;     /**< Last successful jump address      */
+    uint8_t last_crc_result;     /**< CRC_RESULT_*                      */
+    uint8_t fsw_confirmed;       /**< 1 if FSW confirmed successful boot*/
+    uint8_t reset_cause;         /**< RP2350 reset cause (RAW reason)   */
+    uint16_t min_rollback_version; /**< Highest accepted rollback version */
+    uint8_t reserved[7];         /**< Reserved, must be zero            */
+    uint32_t crc32;              /**< CRC32 over all preceding fields   */
   } boot_meta_t;
 
-  _Static_assert(sizeof(boot_meta_t) == 24, "boot_meta_t must be 24 bytes");
+  _Static_assert(sizeof(boot_meta_t) == 32, "boot_meta_t must be 32 bytes");
 
   /* ------------------------------------------------------------------ */
   /* FSW-side write: set fsw_confirmed = 1 after a successful boot.      */
@@ -70,6 +71,28 @@ extern "C"
    * On host (non-Pico) builds this is a no-op.
    */
   void boot_meta_set_fsw_confirmed(void);
+
+  /**
+   * @brief Read the persisted anti-rollback counter (S3).
+   *
+   * Returns 0 when the record is missing or invalid. Host builds use an
+   * in-memory test value initialised to 0.
+   */
+  uint16_t boot_meta_get_min_rollback(void);
+
+  /**
+   * @brief Advance the persisted anti-rollback counter to @p version.
+   *
+   * Persists max(current, version); lower values never lower the counter.
+   * On host builds updates the in-memory test value; idempotent.
+   */
+  void boot_meta_set_min_rollback(uint16_t version);
+
+#ifndef PICO_BUILD
+  /* Host-build/test helpers (not compiled into the Pico firmware). */
+  void boot_meta_host_reset(void);
+  void boot_meta_host_set_min_rollback(uint16_t version);
+#endif
 
 #ifdef __cplusplus
 }

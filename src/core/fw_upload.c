@@ -14,8 +14,11 @@
 #include "fw_upload.h"
 
 #include "boot_info.h"
+#include "boot_meta.h"
 #include "csp/csp_crc32.h" /* CSP CRC32 implementation */
 #include "internal_flash_layout.h"
+#include "ota_key.h"
+#include "ota_verify.h"
 #include "post.h"
 
 #include <stdio.h>
@@ -86,7 +89,40 @@ static int read_staging(uint8_t *buf, uint32_t total_size)
   return 0;
 }
 
+#else
+
+/* Host build: in-memory staging used by unit tests (no W25Q64). */
+static uint8_t s_host_staging[FW_UPLOAD_MAX_IMAGE_SIZE];
+
 #endif /* PICO_BUILD */
+
+/**
+ * @brief Read callback over the staging area for CRC + OTA verification.
+ *
+ * Bounds are limited to the current upload's declared total_size so a
+ * malformed image cannot make the verifier read past staged bytes.
+ */
+/* cppcheck-suppress constParameterCallback -- signature is fixed by ota_read_fn */
+static int staging_read(void *ctx, uint32_t offset, uint8_t *buf,
+                        uint32_t len)  // NOLINT(readability-non-const-parameter)
+{
+  (void)ctx;
+  if ((buf == NULL) || (offset > s_upload.total_size) ||
+      (len > (s_upload.total_size - offset)))
+  {
+    return -1;
+  }
+#ifdef PICO_BUILD
+  if (w25q64_read(FW_STAGING_OFFSET + offset, buf, len) != W25Q64_OK)
+  {
+    return -1;
+  }
+  return 0;
+#else
+  memcpy(buf, &s_host_staging[offset], len);
+  return 0;
+#endif
+}
 
 /* ------------------------------------------------------------------ */
 /* Public API                                                          */
@@ -132,6 +168,7 @@ int fw_upload_start(uint32_t total_size, uint32_t expected_crc, uint8_t target_s
   s_upload.received = 0;
   s_upload.chunk_count = 0;
   s_upload.target_slot = target_slot;
+  s_upload.image_rollback = 0u;
 
   printf("[FW_UPLOAD] START: size=%lu crc=0x%08lX slot=%u\n", (unsigned long)total_size,
          (unsigned long)expected_crc, target_slot);
@@ -170,6 +207,21 @@ int fw_upload_write_chunk(uint32_t seq, const uint8_t *data, uint32_t len)
     s_upload.state = FW_STATE_FAILED;
     return -1;
   }
+#else
+  /* Host build: mirror the chunk into the in-memory staging buffer. */
+  {
+    const uint32_t off = seq * FW_UPLOAD_CHUNK_SIZE;
+    if (((data == NULL) && (len > 0u)) || (off > FW_UPLOAD_MAX_IMAGE_SIZE) ||
+        (len > (FW_UPLOAD_MAX_IMAGE_SIZE - off)))
+    {
+      s_upload.state = FW_STATE_FAILED;
+      return -1;
+    }
+    if (len > 0u)
+    {
+      memcpy(&s_host_staging[off], data, len);
+    }
+  }
 #endif
 
   s_upload.received += len;
@@ -194,39 +246,36 @@ int fw_upload_verify(void)
     return -2;
   }
 
-#ifdef PICO_BUILD
-  /* Allocate scratch buffer for CRC computation */
-  /* For large images, compute CRC in chunks to minimise heap use */
-  uint8_t *buf = (uint8_t *)malloc(FW_UPLOAD_CHUNK_SIZE);
-  if (!buf)
+  /* Load the provisioned OTA signing-key fingerprint (fail closed). */
+  uint8_t trusted_fp[OTA_KEY_FINGERPRINT_SIZE];
+  const ota_key_status_t kst = ota_key_load(trusted_fp);
+  if (kst != OTA_KEY_OK)
   {
-    printf("[FW_UPLOAD] ERROR: OOM for CRC buffer\n");
-    return -1;
+    printf("[FW_UPLOAD] ERROR: OTA signing key unavailable (status=%d)\n", (int)kst);
+    s_upload.state = FW_STATE_FAILED;
+    return -5;
   }
 
+  /* CRC32 over the staged image (streamed, no heap). */
   csp_crc32_t crc_ctx;
   csp_crc32_init(&crc_ctx);
   uint32_t remain = s_upload.total_size;
   uint32_t off = 0;
-
-  while (remain > 0)
+  while (remain > 0u)
   {
-    uint32_t chunk = (remain > FW_UPLOAD_CHUNK_SIZE) ? FW_UPLOAD_CHUNK_SIZE : remain;
-    if (w25q64_read(FW_STAGING_OFFSET + off, buf, chunk) != W25Q64_OK)
+    uint8_t chunk[FW_UPLOAD_CHUNK_SIZE];
+    const uint32_t take = (remain > FW_UPLOAD_CHUNK_SIZE) ? FW_UPLOAD_CHUNK_SIZE : remain;
+    if (staging_read(NULL, off, chunk, take) != 0)
     {
       printf("[FW_UPLOAD] ERROR: staging read failed at offset %lu\n", (unsigned long)off);
-      free(buf);
-      return -1;
+      s_upload.state = FW_STATE_FAILED;
+      return -6;
     }
-    csp_crc32_update(&crc_ctx, buf, chunk);
-    off += chunk;
-    remain -= chunk;
+    csp_crc32_update(&crc_ctx, chunk, take);
+    off += take;
+    remain -= take;
   }
-
-  free(buf);
-
-  uint32_t crc = csp_crc32_final(&crc_ctx);
-
+  const uint32_t crc = csp_crc32_final(&crc_ctx);
   if (crc != s_upload.expected_crc)
   {
     printf("[FW_UPLOAD] CRC MISMATCH: computed=0x%08lX expected=0x%08lX\n", (unsigned long)crc,
@@ -235,14 +284,38 @@ int fw_upload_verify(void)
     return -1;
   }
 
-  printf("[FW_UPLOAD] CRC MATCH: 0x%08lX\n", (unsigned long)crc);
+  /* Signature + metadata verification (picotool-compatible format). */
+  ota_image_info_t info;
+  const ota_verify_status_t vst =
+      ota_verify_reader(NULL, staging_read, s_upload.total_size, trusted_fp, &info);
+  if (vst == OTA_VERIFY_ERR_READ)
+  {
+    printf("[FW_UPLOAD] ERROR: staging read failed during signature check\n");
+    s_upload.state = FW_STATE_FAILED;
+    return -6;
+  }
+  if (vst != OTA_VERIFY_OK)
+  {
+    printf("[FW_UPLOAD] SIGNATURE REJECTED: %s (%d)\n", ota_verify_status_name(vst), (int)vst);
+    s_upload.state = FW_STATE_FAILED;
+    return -3;
+  }
+
+  /* Anti-rollback: refuse downgrades below the persisted counter. */
+  const uint16_t min_rollback = boot_meta_get_min_rollback();
+  if (info.rollback < min_rollback)
+  {
+    printf("[FW_UPLOAD] ROLLBACK REJECTED: image=%u < min=%u\n", (unsigned)info.rollback,
+           (unsigned)min_rollback);
+    s_upload.state = FW_STATE_FAILED;
+    return -4;
+  }
+
+  s_upload.image_rollback = info.rollback;
+  printf("[FW_UPLOAD] VERIFIED: version=%u.%u rollback=%u\n", (unsigned)info.major,
+         (unsigned)info.minor, (unsigned)info.rollback);
   s_upload.state = FW_STATE_VERIFIED;
   return 0;
-#else
-  printf("[FW_UPLOAD] Host: CRC verification skipped (no W25Q64)\n");
-  s_upload.state = FW_STATE_VERIFIED;
-  return 0;
-#endif
 }
 
 int fw_upload_commit(void)
@@ -295,6 +368,21 @@ int fw_upload_commit(void)
     return -1;
   }
 
+  /* Re-check the staged CRC before programming (staging must not change
+   * between verification and commit). */
+  {
+    csp_crc32_t crc_check;
+    csp_crc32_init(&crc_check);
+    csp_crc32_update(&crc_check, buf, image_size);
+    if (csp_crc32_final(&crc_check) != s_upload.expected_crc)
+    {
+      printf("[FW_UPLOAD] ERROR: staged image changed after verification\n");
+      free(buf);
+      s_upload.state = FW_STATE_FAILED;
+      return -1;
+    }
+  }
+
   /* Zero-pad to aligned size */
   if (aligned_size > image_size)
   {
@@ -327,7 +415,7 @@ int fw_upload_commit(void)
     memset(&sm, 0, sizeof(sm));
     sm.crc32 = crc;
     sm.image_size = image_size;
-    sm.version = 1;
+    sm.version = (uint32_t)s_upload.image_rollback;
     sm.slot_status = 1;
     sm.failure_count = 0;
 
@@ -355,6 +443,10 @@ int fw_upload_commit(void)
 
   free(buf);
 #endif
+
+  /* Only after a successful commit: advance the persisted anti-rollback
+   * counter to the verified image's rollback version. */
+  boot_meta_set_min_rollback(s_upload.image_rollback);
 
   s_upload.state = FW_STATE_IDLE;
   return 0;
