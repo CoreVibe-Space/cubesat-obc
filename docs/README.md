@@ -19,7 +19,10 @@
   command access classes, payload validation rules and OTA trust decision.
 - [`security/PROVISIONING_V1.md`](security/PROVISIONING_V1.md) — SL1
   provisioning bundle, flash record layout, `scripts/provision.py` and
-  runbook.
+  runbook (including the OTA key fingerprint record).
+- [`security/SIGNED_OTA_V1.md`](security/SIGNED_OTA_V1.md) — S3 signed OTA:
+  picotool-compatible image verification, anti-rollback, signing pipeline,
+  key handling and release/version-bump runbook.
 - [`protocol/SECURE_LINK_V1.md`](protocol/SECURE_LINK_V1.md) — Secure Link v1
   wire contract (ChaCha20-Poly1305 + HKDF-SHA-256 over CSP/KISS).
 - [`protocol/test-vectors/secure_link_v1.json`](protocol/test-vectors/secure_link_v1.json)

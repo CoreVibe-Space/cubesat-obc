@@ -23,6 +23,7 @@
 #include "spi_flash.h"
 
 #include "pico/stdlib.h"
+#include "pico/bootrom.h"
 #include "pico/runtime_init.h"
 #include "hardware/flash.h"
 #include "hardware/watchdog.h"
@@ -36,6 +37,8 @@
 #include "internal_flash_layout.h"
 #include "boot_info.h"
 #include "boot_log.h"
+#include "ota_policy.h"
+#include "ota_verify.h"
 
 #include <stdio.h>
 #include <stdint.h>
@@ -75,21 +78,121 @@ static uint32_t slot_meta_addr(uint32_t slot_base)
 /* Forward declarations */
 static bool create_slot_metadata(uint32_t slot_base, uint32_t meta_addr,
                                   uint8_t *failures,
-                                  const boot_meta_t *boot_meta);
+                                  const boot_meta_t *boot_meta, uint32_t version);
 
 /* POST reason codes */
-#define POST_BOOT_SLOT_A_OK     0
-#define POST_BOOT_SLOT_B_OK     1
-#define POST_BOOT_GOLDEN_OK     2
-#define POST_BOOT_SLOT_A_FAIL   3
-#define POST_BOOT_SLOT_B_FAIL   4
-#define POST_BOOT_GOLDEN_FAIL   5
-#define POST_BOOT_GOLDEN_CRC    6
+#define POST_BOOT_SLOT_A_OK          0
+#define POST_BOOT_SLOT_B_OK          1
+#define POST_BOOT_GOLDEN_OK          2
+#define POST_BOOT_SLOT_A_FAIL        3
+#define POST_BOOT_SLOT_B_FAIL        4
+#define POST_BOOT_GOLDEN_FAIL        5
+#define POST_BOOT_GOLDEN_CRC         6
+#define POST_BOOT_SLOT_A_SIG_FAIL    7
+#define POST_BOOT_SLOT_B_SIG_FAIL    8
+#define POST_BOOT_SLOT_A_ROLLBACK    9
+#define POST_BOOT_SLOT_B_ROLLBACK    10
+#define POST_BOOT_GOLDEN_SIG_FAIL    11
+#define POST_BOOT_GOLDEN_ROLLBACK    12
+
+/* Result of validating a slot image (metadata + CRC + signed OTA policy). */
+typedef enum
+{
+    SLOT_CHECK_OK = 0,
+    SLOT_CHECK_METADATA,
+    SLOT_CHECK_SIZE,
+    SLOT_CHECK_CRC,
+    SLOT_CHECK_KEY,
+    SLOT_CHECK_SIGNATURE,
+    SLOT_CHECK_ROLLBACK
+} slot_check_t;
+
+static uint8_t slot_fail_reason(uint8_t slot_idx, slot_check_t chk)
+{
+    if (chk == SLOT_CHECK_ROLLBACK)
+    {
+        return (slot_idx == 0u) ? POST_BOOT_SLOT_A_ROLLBACK : POST_BOOT_SLOT_B_ROLLBACK;
+    }
+    if ((chk == SLOT_CHECK_KEY) || (chk == SLOT_CHECK_SIGNATURE))
+    {
+        return (slot_idx == 0u) ? POST_BOOT_SLOT_A_SIG_FAIL : POST_BOOT_SLOT_B_SIG_FAIL;
+    }
+    return (slot_idx == 0u) ? POST_BOOT_SLOT_A_FAIL : POST_BOOT_SLOT_B_FAIL;
+}
+
+static uint8_t slot_fail_flags(slot_check_t chk)
+{
+    if (chk == SLOT_CHECK_ROLLBACK)
+    {
+        return (uint8_t)(BOOT_STATUS_FLAG_ROLLBACK_REJECTED | BOOT_STATUS_FLAG_SIG_OK);
+    }
+    if ((chk == SLOT_CHECK_KEY) || (chk == SLOT_CHECK_SIGNATURE))
+    {
+        return (uint8_t)BOOT_STATUS_FLAG_SIG_FAIL;
+    }
+    return 0u;
+}
 
 #define MAX_FAILURES            3
 
 /* ── Boot timing base ── */
 static uint32_t g_boot_start_us;
+
+/* HardFault hook (asm vector handler branches here). Trace builds return to
+ * BOOTSEL so bench markers can be read; other builds halt as before. */
+void bootloader_hardfault_hook(void)
+{
+#ifdef BOOTLOADER_TRACE
+    reset_usb_boot(0, 0);
+#endif
+    while (1)
+    {
+        __asm("wfi");
+    }
+}
+
+/* ── Optional bench trace markers (BOOTLOADER_TRACE) ── */
+#ifdef BOOTLOADER_TRACE
+#define BOOT_TRACE_BASE 0x10317000u /* spare reserved region (4 sectors) */
+#define BOOT_TRACE_SECTORS 4u
+#define BOOT_TRACE_TAG 0x54524345u /* "ECRT" little-endian */
+#define BOOT_TRACE_MAX (BOOT_TRACE_SECTORS * (FLASH_SECTOR_SIZE / FLASH_PAGE_SIZE))
+static uint32_t s_trace_slot;
+static void boot_trace_begin(void)
+{
+    const uint32_t ints = save_and_disable_interrupts();
+    flash_range_erase(BOOT_TRACE_BASE - 0x10000000u, BOOT_TRACE_SECTORS * FLASH_SECTOR_SIZE);
+    restore_interrupts(ints);
+    s_trace_slot = 0u;
+}
+static void boot_trace(uint32_t tag, uint32_t value)
+{
+    if (s_trace_slot >= BOOT_TRACE_MAX)
+        return;
+    uint8_t page[FLASH_PAGE_SIZE];
+    memset(page, 0xFF, sizeof(page));
+    uint32_t rec[4] = {BOOT_TRACE_TAG, s_trace_slot, tag, value};
+    memcpy(page, rec, sizeof(rec));
+    const uint32_t ints = save_and_disable_interrupts();
+    flash_range_program(BOOT_TRACE_BASE - 0x10000000u + s_trace_slot * FLASH_PAGE_SIZE, page,
+                        FLASH_PAGE_SIZE);
+    restore_interrupts(ints);
+    s_trace_slot++;
+}
+void bootloader_trace_hook(uint32_t tag, uint32_t value)
+{
+    boot_trace(tag, value);
+}
+#else
+static void boot_trace_begin(void)
+{
+}
+static void boot_trace(uint32_t tag, uint32_t value)
+{
+    (void)tag;
+    (void)value;
+}
+#endif
 
 /* scratch[4] value left by the reset that started this bootloader run.
  * watchdog_enable() stamps scratch[4] with WATCHDOG_NON_REBOOT_MAGIC, so we
@@ -136,8 +239,10 @@ static void boot_status_write(const boot_status_t *status)
     dst->flags             = status->flags;
     dst->last_crc_computed = status->last_crc_computed;
     dst->last_crc_expected = status->last_crc_expected;
+    dst->reset_cause       = status->reset_cause;
     dst->slot_a_failures   = status->slot_a_failures;
     dst->slot_b_failures   = status->slot_b_failures;
+    dst->_pad              = status->_pad;
 }
 
 /* Helper: build boot_status_t from current context + extras */
@@ -208,33 +313,77 @@ static void boot_meta_write(const boot_meta_t *meta)
 }
 
 /* ------------------------------------------------------------------ */
-/* CRC32 slot validation — reads slot metadata from FMM metadata sector */
+/* Slot validation: metadata + CRC32 + signed OTA policy (S3)           */
 /* ------------------------------------------------------------------ */
 
-static bool validate_slot(uint32_t slot_base, uint32_t slot_size,
-                          uint8_t *failures)
+static slot_check_t validate_slot(uint32_t slot_base, uint32_t slot_size,
+                                  uint16_t min_rollback,
+                                  ota_image_info_t *info_out)
 {
     (void)slot_size;
-    (void)failures;
 
     /* Read slot metadata from FMM metadata region (not from slot_base) */
     slot_metadata_t meta;
     uint32_t meta_addr = slot_meta_addr(slot_base);
-    if (meta_addr == 0)
-        return false;
+    if ((meta_addr == 0) || (info_out == NULL))
+        return SLOT_CHECK_METADATA;
 
     memcpy(&meta, (const void *)meta_addr, sizeof(slot_metadata_t));
 
     if (meta.slot_status != 1)       /* 1 = valid */
-        return false;
+        return SLOT_CHECK_METADATA;
 
     if (meta.image_size == 0 || meta.image_size > MAX_IMAGE_SIZE)
-        return false;
+        return SLOT_CHECK_SIZE;
 
     /* CRC32 the entire image */
     uint32_t computed = crc32_compute((const uint8_t *)slot_base,
                                       meta.image_size);
-    return computed == meta.crc32;
+    if (computed != meta.crc32)
+        return SLOT_CHECK_CRC;
+
+    /* Signed image verification (picotool-compatible) + anti-rollback. */
+    ota_image_info_t info;
+    memset(&info, 0, sizeof(info));
+    const ota_policy_status_t pst = ota_policy_check_image(
+        (const uint8_t *)(uintptr_t)slot_base, meta.image_size,
+        MAX_IMAGE_SIZE, min_rollback, &info);
+    switch (pst)
+    {
+    case OTA_POLICY_OK:
+        *info_out = info;
+        return SLOT_CHECK_OK;
+    case OTA_POLICY_ERR_INVALID_SIZE:
+        return SLOT_CHECK_SIZE;
+    case OTA_POLICY_ERR_KEY_UNAVAILABLE:
+        return SLOT_CHECK_KEY;
+    case OTA_POLICY_ERR_ROLLBACK:
+        return SLOT_CHECK_ROLLBACK;
+    case OTA_POLICY_ERR_VERIFY:
+    default:
+        return SLOT_CHECK_SIGNATURE;
+    }
+}
+
+/* Detect actual image size of a freshly flashed slot.
+ * Flash beyond the image is erased (0xFF) and UF2 blocks are padded with
+ * 0x00 by the Pico SDK tooling, so trim both padding bytes. A signed image
+ * always ends with the PICOBIN block end marker (0xAB123579). */
+static bool detect_image_size(uint32_t slot_base, uint32_t *size_out)
+{
+    const uint8_t *base = (const uint8_t *)(uintptr_t)slot_base;
+    uint32_t image_size = MAX_IMAGE_SIZE;
+    while ((image_size > 0u) &&
+           ((base[image_size - 1u] == 0xFFu) || (base[image_size - 1u] == 0x00u)))
+    {
+        image_size--;
+    }
+    if (image_size < 256u)
+    {
+        return false;
+    }
+    *size_out = image_size;
+    return true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -244,7 +393,8 @@ static bool validate_slot(uint32_t slot_base, uint32_t slot_size,
 /* ------------------------------------------------------------------ */
 
 static bool create_slot_metadata(uint32_t slot_base, uint32_t meta_addr,
-                                  uint8_t *failures, const boot_meta_t *boot_meta)
+                                  uint8_t *failures, const boot_meta_t *boot_meta,
+                                  uint32_t version)
 {
     /* Detect actual binary size by scanning backwards from MAX_IMAGE_SIZE.
      * Flash beyond the binary is unprogrammed (0xFF).  The .uf2 covers
@@ -252,17 +402,9 @@ static bool create_slot_metadata(uint32_t slot_base, uint32_t meta_addr,
      * with any padding filled with 0xFF by elf2uf2.  We scan back from
      * MAX_IMAGE_SIZE to find the first non-0xFF byte, which marks the
      * actual binary end. */
-
-    const uint8_t *base = (const uint8_t *)slot_base;
-    uint32_t image_size = MAX_IMAGE_SIZE;
-
-    while (image_size > 0 && base[image_size - 1] == 0xFF)
-    {
-        image_size--;
-    }
-
-    /* Require at least 256 bytes to consider it a valid binary */
-    if (image_size < 256)
+    const uint8_t *base = (const uint8_t *)(uintptr_t)slot_base;
+    uint32_t image_size = 0;
+    if (!detect_image_size(slot_base, &image_size))
         return false;
 
     /* Compute CRC32 of the binary */
@@ -273,13 +415,14 @@ static bool create_slot_metadata(uint32_t slot_base, uint32_t meta_addr,
     memset(&sm, 0, sizeof(sm));
     sm.crc32 = crc;
     sm.image_size = image_size;
-    sm.version = 1;
+    sm.version = version;
     sm.slot_status = 1;              /* valid */
     sm.failure_count = (failures != NULL) ? *failures : 0;
 
     /* Read-modify-write the FMM sector (4 KB).
-     * Must preserve boot_meta at offset 0. */
-    uint8_t sector_buf[FLASH_SECTOR_SIZE] __attribute__((aligned(4)));
+     * Must preserve boot_meta at offset 0.
+     * Static so it does not consume the bootloader stack (4 KB buffer). */
+    static uint8_t sector_buf[FLASH_SECTOR_SIZE] __attribute__((aligned(4)));
 
     memcpy(sector_buf, (const void *)FMM_METADATA_BASE, FLASH_SECTOR_SIZE);
 
@@ -316,7 +459,7 @@ static bool create_slot_metadata(uint32_t slot_base, uint32_t meta_addr,
 _Static_assert(SRAM_BUF_SIZE <= FLASH_PAGE_SIZE,
                "SRAM_BUF_SIZE must be ≤ FLASH_PAGE_SIZE");
 
-static bool golden_restore(void)
+static bool golden_restore(uint16_t min_rollback, ota_image_info_t *info_out)
 {
     /* Read golden image from W25Q64 into SRAM, then program Slot A */
     uint8_t buf[SRAM_BUF_SIZE] __attribute__((aligned(4)));
@@ -358,7 +501,33 @@ static bool golden_restore(void)
         restore_interrupts(ints);
     }
 
-    /* Create slot metadata for the restored image */
+    /* Verify the restored golden image signature/metadata/rollback before
+     * accepting it. Golden source must be a signed image. */
+    uint32_t golden_size = 0;
+    ota_image_info_t ginfo;
+    memset(&ginfo, 0, sizeof(ginfo));
+    ota_policy_status_t pst = OTA_POLICY_ERR_VERIFY;
+    if (detect_image_size(SLOT_A_BASE, &golden_size))
+    {
+        pst = ota_policy_check_image((const uint8_t *)(uintptr_t)SLOT_A_BASE,
+                                     golden_size, MAX_IMAGE_SIZE,
+                                     min_rollback, &ginfo);
+    }
+    if (pst != OTA_POLICY_OK)
+    {
+        boot_status_t bs;
+        const uint8_t reason = (pst == OTA_POLICY_ERR_ROLLBACK)
+                                   ? POST_BOOT_GOLDEN_ROLLBACK
+                                   : POST_BOOT_GOLDEN_SIG_FAIL;
+        build_boot_status(&bs, NULL, reason, 0);
+        bs.flags |= (pst == OTA_POLICY_ERR_ROLLBACK)
+                        ? (uint8_t)(BOOT_STATUS_FLAG_ROLLBACK_REJECTED | BOOT_STATUS_FLAG_SIG_OK)
+                        : (uint8_t)BOOT_STATUS_FLAG_SIG_FAIL;
+        boot_status_write(&bs);
+        return false;
+    }
+
+    /* Create slot metadata for the restored image (signed rollback version) */
     uint8_t dummy_fail = 0;
     {
         uint32_t meta_addr = slot_meta_addr(SLOT_A_BASE);
@@ -366,22 +535,31 @@ static bool golden_restore(void)
         {
             boot_meta_t dummy_meta;
             memset(&dummy_meta, 0, sizeof(dummy_meta));
-            create_slot_metadata(SLOT_A_BASE, meta_addr, &dummy_fail, &dummy_meta);
+            create_slot_metadata(SLOT_A_BASE, meta_addr, &dummy_fail, &dummy_meta,
+                                 ginfo.rollback);
         }
     }
 
-    /* Validate the programmed image */
-    if (!validate_slot(SLOT_A_BASE, SLOT_A_SIZE, &dummy_fail))
+    /* Re-validate metadata + CRC + signed policy on the programmed slot. */
+    ota_image_info_t vinfo;
+    memset(&vinfo, 0, sizeof(vinfo));
+    if (validate_slot(SLOT_A_BASE, SLOT_A_SIZE, min_rollback, &vinfo) != SLOT_CHECK_OK)
     {
         boot_status_t bs;
         build_boot_status(&bs, NULL, POST_BOOT_GOLDEN_CRC, 0);
+        bs.flags |= (uint8_t)BOOT_STATUS_FLAG_SIG_FAIL;
         boot_status_write(&bs);
         return false;
     }
 
+    if (info_out != NULL)
+    {
+        *info_out = vinfo;
+    }
     {
         boot_status_t bs;
         build_boot_status(&bs, NULL, POST_BOOT_GOLDEN_OK, 0);
+        bs.flags |= (uint8_t)BOOT_STATUS_FLAG_SIG_OK;
         boot_status_write(&bs);
     }
     return true;
@@ -506,6 +684,7 @@ void bootloader_main(void)
      * deliberate watchdog_reboot(). */
     g_scratch4_at_entry = watchdog_hw->scratch[4];
     watchdog_disable();
+    boot_trace_begin();
 
     /* Configure clocks/ticks from a known state (same setup as the pico-sdk
      * crt0 runtime_init_clocks): gives time_us_32() a valid 1 MHz timer tick
@@ -563,10 +742,17 @@ void bootloader_main(void)
     /* ── Try Slot A ── */
     if (meta.slot_a_failures < MAX_FAILURES)
     {
-        if (validate_slot(SLOT_A_BASE, SLOT_A_SIZE,
-                          &meta.slot_a_failures))
+        ota_image_info_t info;
+        memset(&info, 0, sizeof(info));
+        const slot_check_t chk =
+            validate_slot(SLOT_A_BASE, SLOT_A_SIZE, meta.min_rollback_version, &info);
+        boot_trace(1u, (uint32_t)chk);
+        if (chk == SLOT_CHECK_OK)
         {
-            printf("[BTLDR] Slot A CRC PASS → jumping\r\n");
+            printf("[BTLDR] Slot A VERIFIED (v%u.%u rollback=%u) → jumping\r\n",
+                   (unsigned)info.major, (unsigned)info.minor, (unsigned)info.rollback);
+            meta.min_rollback_version =
+                ota_policy_next_min_rollback(meta.min_rollback_version, info.rollback);
             meta.current_slot = 0;
             meta.slot_a_failures = 0;
             meta.boot_reason = POST_BOOT_SLOT_A_OK;
@@ -576,6 +762,7 @@ void bootloader_main(void)
             {
                 boot_status_t bs;
                 build_boot_status(&bs, &meta, POST_BOOT_SLOT_A_OK, 0);
+                bs.flags |= (uint8_t)BOOT_STATUS_FLAG_SIG_OK;
                 boot_status_write(&bs);
             }
             write_boot_log(&meta, BOOT_LOG_SLOT_A, 1, 0);
@@ -585,15 +772,17 @@ void bootloader_main(void)
         }
         else
         {
-            printf("[BTLDR] Slot A CRC FAIL (failures=%u)\r\n",
-                   (unsigned)(meta.slot_a_failures + 1));
+            const uint8_t reason = slot_fail_reason(0u, chk);
+            printf("[BTLDR] Slot A check FAIL (reason=%u, failures=%u)\r\n",
+                   (unsigned)reason, (unsigned)(meta.slot_a_failures + 1));
             meta.last_crc_result = CRC_RESULT_FAIL;
             meta.slot_a_failures++;
-            meta.boot_reason = POST_BOOT_SLOT_A_FAIL;
+            meta.boot_reason = reason;
             boot_meta_write(&meta);
             {
                 boot_status_t bs;
-                build_boot_status(&bs, &meta, POST_BOOT_SLOT_A_FAIL, 0);
+                build_boot_status(&bs, &meta, reason, 0);
+                bs.flags |= slot_fail_flags(chk);
                 boot_status_write(&bs);
             }
         }
@@ -607,10 +796,17 @@ void bootloader_main(void)
     /* ── Try Slot B ── */
     if (meta.slot_b_failures < MAX_FAILURES)
     {
-        if (validate_slot(SLOT_B_BASE, SLOT_B_SIZE,
-                          &meta.slot_b_failures))
+        ota_image_info_t info;
+        memset(&info, 0, sizeof(info));
+        const slot_check_t chk =
+            validate_slot(SLOT_B_BASE, SLOT_B_SIZE, meta.min_rollback_version, &info);
+        boot_trace(2u, (uint32_t)chk);
+        if (chk == SLOT_CHECK_OK)
         {
-            printf("[BTLDR] Slot B CRC PASS → jumping\r\n");
+            printf("[BTLDR] Slot B VERIFIED (v%u.%u rollback=%u) → jumping\r\n",
+                   (unsigned)info.major, (unsigned)info.minor, (unsigned)info.rollback);
+            meta.min_rollback_version =
+                ota_policy_next_min_rollback(meta.min_rollback_version, info.rollback);
             meta.current_slot = 1;
             meta.slot_b_failures = 0;
             meta.boot_reason = POST_BOOT_SLOT_B_OK;
@@ -620,6 +816,7 @@ void bootloader_main(void)
             {
                 boot_status_t bs;
                 build_boot_status(&bs, &meta, POST_BOOT_SLOT_B_OK, 1);
+                bs.flags |= (uint8_t)BOOT_STATUS_FLAG_SIG_OK;
                 boot_status_write(&bs);
             }
             write_boot_log(&meta, BOOT_LOG_SLOT_B, 1, 0);
@@ -629,15 +826,17 @@ void bootloader_main(void)
         }
         else
         {
-            printf("[BTLDR] Slot B CRC FAIL (failures=%u)\r\n",
-                   (unsigned)(meta.slot_b_failures + 1));
+            const uint8_t reason = slot_fail_reason(1u, chk);
+            printf("[BTLDR] Slot B check FAIL (reason=%u, failures=%u)\r\n",
+                   (unsigned)reason, (unsigned)(meta.slot_b_failures + 1));
             meta.last_crc_result = CRC_RESULT_FAIL;
             meta.slot_b_failures++;
-            meta.boot_reason = POST_BOOT_SLOT_B_FAIL;
+            meta.boot_reason = reason;
             boot_meta_write(&meta);
             {
                 boot_status_t bs;
-                build_boot_status(&bs, &meta, POST_BOOT_SLOT_B_FAIL, 1);
+                build_boot_status(&bs, &meta, reason, 1);
+                bs.flags |= slot_fail_flags(chk);
                 boot_status_write(&bs);
             }
         }
@@ -648,57 +847,102 @@ void bootloader_main(void)
                (unsigned)meta.slot_b_failures);
     }
 
-    /* ── Both slots metadata-invalid — check for fresh binary (.uf2) ── */
-    /* Trust-on-first-boot: if the slot has a valid ARM vector table,     */
-    /* jump directly.  The firmware will write its own slot metadata to   */
-    /* the FMM sector on first boot; subsequent boots validate via CRC.   */
+    /* ── Both slots metadata-invalid — check for fresh signed binary ── */
+    /* First flash of a signed image has no FMM slot metadata yet. Verify  */
+    /* signature + rollback policy before jumping and create metadata.     */
+    for (uint8_t slot_idx = 0u; slot_idx < 2u; slot_idx++)
     {
-        if (valid_image(SLOT_A_BASE))
+        const uint32_t slot_base = (slot_idx == 0u) ? SLOT_A_BASE : SLOT_B_BASE;
+        const uint8_t *slot_u8 = (const uint8_t *)(uintptr_t)slot_base;
+        uint32_t fresh_size = 0;
+        if (!detect_image_size(slot_base, &fresh_size))
         {
-            printf("[BTLDR] Slot A fresh binary (trust-on-first-boot) → jumping\r\n");
-            meta.current_slot = 0;
-            meta.slot_a_failures = 0;
-            meta.boot_reason = POST_BOOT_SLOT_A_OK;
-            meta.last_jump_addr = SLOT_A_BASE;
-            meta.last_crc_result = CRC_RESULT_NONE;
-            boot_meta_write(&meta);
-            {
-                boot_status_t bs;
-                build_boot_status(&bs, &meta, POST_BOOT_SLOT_A_OK, 0);
-                boot_status_write(&bs);
-            }
-            write_boot_log(&meta, BOOT_LOG_SLOT_A, 0, 0);
-            arm_boot_watchdog();
-            cleanup_before_jump();
-            jump_to_image(SLOT_A_BASE);
+            boot_trace(10u + slot_idx, 0u);
+            continue;
         }
-
-        if (valid_image(SLOT_B_BASE))
+        if (!valid_image(slot_base))
         {
-            printf("[BTLDR] Slot B fresh binary (trust-on-first-boot) → jumping\r\n");
-            meta.current_slot = 1;
-            meta.slot_b_failures = 0;
-            meta.boot_reason = POST_BOOT_SLOT_B_OK;
-            meta.last_jump_addr = SLOT_B_BASE;
-            meta.last_crc_result = CRC_RESULT_NONE;
+            boot_trace(10u + slot_idx, 1u);
+            continue;
+        }
+        boot_trace(20u + slot_idx, fresh_size);
+        ota_image_info_t finfo;
+        memset(&finfo, 0, sizeof(finfo));
+        const ota_policy_status_t pst = ota_policy_check_image(
+            slot_u8, fresh_size, MAX_IMAGE_SIZE, meta.min_rollback_version, &finfo);
+        boot_trace(30u + slot_idx, (uint32_t)pst);
+        if (pst == OTA_POLICY_OK)
+        {
+            uint8_t dummy_fail = 0;
+            const uint32_t meta_addr = slot_meta_addr(slot_base);
+            boot_trace(40u + slot_idx, 0u);
+            if (meta_addr != 0u)
+            {
+                create_slot_metadata(slot_base, meta_addr, &dummy_fail, &meta,
+                                     finfo.rollback);
+            }
+            boot_trace(50u + slot_idx, 0u);
+            printf("[BTLDR] Slot %c fresh signed image (rollback=%u) → jumping\r\n",
+                   (slot_idx == 0u) ? 'A' : 'B', (unsigned)finfo.rollback);
+            meta.min_rollback_version =
+                ota_policy_next_min_rollback(meta.min_rollback_version, finfo.rollback);
+            meta.current_slot = slot_idx;
+            if (slot_idx == 0u)
+            {
+                meta.slot_a_failures = 0;
+                meta.boot_reason = POST_BOOT_SLOT_A_OK;
+            }
+            else
+            {
+                meta.slot_b_failures = 0;
+                meta.boot_reason = POST_BOOT_SLOT_B_OK;
+            }
+            meta.last_jump_addr = slot_base;
+            meta.last_crc_result = CRC_RESULT_PASS;
             boot_meta_write(&meta);
             {
                 boot_status_t bs;
-                build_boot_status(&bs, &meta, POST_BOOT_SLOT_B_OK, 1);
+                build_boot_status(&bs, &meta, meta.boot_reason, slot_idx);
+                bs.flags |= (uint8_t)BOOT_STATUS_FLAG_SIG_OK;
                 boot_status_write(&bs);
             }
-            write_boot_log(&meta, BOOT_LOG_SLOT_B, 0, 0);
+            write_boot_log(&meta, (slot_idx == 0u) ? BOOT_LOG_SLOT_A : BOOT_LOG_SLOT_B, 1, 0);
             arm_boot_watchdog();
             cleanup_before_jump();
-            jump_to_image(SLOT_B_BASE);
+            jump_to_image(slot_base);
+        }
+        slot_check_t fchk = SLOT_CHECK_SIGNATURE;
+        if (pst == OTA_POLICY_ERR_ROLLBACK)
+            fchk = SLOT_CHECK_ROLLBACK;
+        else if (pst == OTA_POLICY_ERR_KEY_UNAVAILABLE)
+            fchk = SLOT_CHECK_KEY;
+        else if (pst == OTA_POLICY_ERR_INVALID_SIZE)
+            fchk = SLOT_CHECK_SIZE;
+        const uint8_t reason = slot_fail_reason(slot_idx, fchk);
+        printf("[BTLDR] Slot %c fresh image rejected (reason=%u)\r\n",
+               (slot_idx == 0u) ? 'A' : 'B', (unsigned)reason);
+        meta.last_crc_result = CRC_RESULT_FAIL;
+        meta.boot_reason = reason;
+        boot_meta_write(&meta);
+        {
+            boot_status_t bs;
+            build_boot_status(&bs, &meta, reason, slot_idx);
+            bs.flags |= slot_fail_flags(fchk);
+            boot_status_write(&bs);
         }
     }
 
     /* ── Golden restore ── */
+    ota_image_info_t ginfo;
+    memset(&ginfo, 0, sizeof(ginfo));
+    boot_trace(60u, 0u);
     printf("[BTLDR] Both slots invalid — attempting golden restore\r\n");
-    if (golden_restore())
+    if (golden_restore(meta.min_rollback_version, &ginfo))
     {
-        printf("[BTLDR] Golden restore OK → jumping to Slot A\r\n");
+        printf("[BTLDR] Golden restore OK (rollback=%u) → jumping to Slot A\r\n",
+               (unsigned)ginfo.rollback);
+        meta.min_rollback_version =
+            ota_policy_next_min_rollback(meta.min_rollback_version, ginfo.rollback);
         meta.slot_a_failures = 0;
         meta.slot_b_failures = 0;
         meta.current_slot = 0;
@@ -709,6 +953,7 @@ void bootloader_main(void)
         {
             boot_status_t bs;
             build_boot_status(&bs, &meta, POST_BOOT_GOLDEN_OK, 0);
+            bs.flags |= (uint8_t)BOOT_STATUS_FLAG_SIG_OK;
             boot_status_write(&bs);
         }
         write_boot_log(&meta, BOOT_LOG_SLOT_A, 1, 1);
@@ -718,7 +963,12 @@ void bootloader_main(void)
     }
 
     /* ── Everything failed — halt ── */
+    boot_trace(99u, 0u);
     printf("[BTLDR] All boot paths exhausted — halting\r\n");
+#ifdef BOOTLOADER_TRACE
+    /* Bench-debug trace build: return to BOOTSEL so markers can be read. */
+    reset_usb_boot(0, 0);
+#endif
     meta.last_crc_result = CRC_RESULT_FAIL;
     boot_meta_write(&meta);
     {

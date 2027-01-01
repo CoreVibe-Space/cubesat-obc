@@ -722,13 +722,21 @@ if(NOT PICO_BUILD)
     add_executable(test_fw_upload
         test_fw_upload.c
         ../../src/core/fw_upload.c
+        ../../src/core/ota_verify.c
+        ../../src/core/ota_sha256.c
+        ../../src/core/ota_key.c
+        ../../src/core/boot_meta.c
+        ../../src/lib/crc32.c
     )
     target_include_directories(test_fw_upload PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../../include
         ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/libcsp/include
         ${CMAKE_BINARY_DIR}/third_party/libcsp/include
     )
-    target_link_libraries(test_fw_upload csp m)
+    target_compile_definitions(test_fw_upload PRIVATE
+        OTA_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/ota"
+    )
+    target_link_libraries(test_fw_upload csp m micro_ecc)
     add_test(NAME fw_upload_test COMMAND test_fw_upload)
 
     add_executable(test_sun_sensor
@@ -923,4 +931,48 @@ if(NOT PICO_BUILD)
     )
     target_link_libraries(test_safety_wiring m)
     add_test(NAME safety_wiring_test COMMAND test_safety_wiring)
+
+    # OTA signature verification (picotool-compatible IMAGE_DEF + ECDSA)
+    add_executable(test_ota_verify
+        test_ota_verify.c
+        ../../src/core/ota_verify.c
+        ../../src/core/ota_sha256.c
+    )
+    target_include_directories(test_ota_verify PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    )
+    target_compile_definitions(test_ota_verify PRIVATE
+        OTA_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/ota"
+    )
+    target_link_libraries(test_ota_verify micro_ecc)
+    add_test(NAME ota_verify_test COMMAND test_ota_verify)
+
+    # OTA signing-key fingerprint provisioning record
+    add_executable(test_ota_key
+        test_ota_key.c
+        ../../src/core/ota_key.c
+        ../../src/lib/crc32.c
+    )
+    target_include_directories(test_ota_key PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    )
+    add_test(NAME ota_key_test COMMAND test_ota_key)
+
+    # Shared signed-image acceptance policy (bootloader verification logic)
+    add_executable(test_ota_policy
+        test_ota_policy.c
+        ../../src/core/ota_policy.c
+        ../../src/core/ota_verify.c
+        ../../src/core/ota_sha256.c
+        ../../src/core/ota_key.c
+        ../../src/lib/crc32.c
+    )
+    target_include_directories(test_ota_policy PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    )
+    target_compile_definitions(test_ota_policy PRIVATE
+        OTA_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/ota"
+    )
+    target_link_libraries(test_ota_policy micro_ecc)
+    add_test(NAME ota_policy_test COMMAND test_ota_policy)
 endif()

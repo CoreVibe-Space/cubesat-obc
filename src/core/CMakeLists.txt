@@ -14,6 +14,10 @@ add_library(core_lib
     key_store_backend_pico.c
     ../protocols/uart_rx_demux.c
     secure_link.c
+    ota_verify.c
+    ota_sha256.c
+    ota_key.c
+    ota_policy.c
 )
 
 target_include_directories(core_lib PRIVATE
@@ -21,8 +25,8 @@ target_include_directories(core_lib PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../config)
 
 if(PICO_BUILD)
-    target_link_libraries(core_lib PUBLIC FreeRTOS-Kernel csp pico_stdlib hardware_flash lib_lib)
+    target_link_libraries(core_lib PUBLIC FreeRTOS-Kernel csp pico_stdlib hardware_flash lib_lib micro_ecc)
 else()
     target_sources(core_lib PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../control/quaternion.c)
-    target_link_libraries(core_lib PUBLIC csp m lib_lib)
+    target_link_libraries(core_lib PUBLIC csp m lib_lib micro_ecc)
 endif()

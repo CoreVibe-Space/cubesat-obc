@@ -8,7 +8,10 @@
  *
  *  - 0xC0 (KISS FEND) starts/ends a KISS frame; every byte of the frame
  *    (including FEND and 0xDB escapes) is forwarded verbatim to the KISS
- *    callback so libcsp's csp_kiss_rx() decodes it.
+ *    callback so libcsp's csp_kiss_rx() decodes it. An empty FEND (no
+ *    payload bytes forwarded yet) keeps the demuxer in KISS mode instead
+ *    of leaving it half a frame out of phase with the frame decoder when
+ *    a FEND byte is lost on the half-duplex radio link.
  *  - Outside a KISS frame, printable ASCII bytes form a text line terminated
  *    by CR or LF; complete lines are forwarded to the text callback.
  *  - Bytes outside printable ASCII in text mode (except CR/LF) are ignored;
@@ -38,7 +41,8 @@ extern "C"
 
   typedef struct
   {
-    uint8_t mode; /**< 0 = text, 1 = KISS (internal state) */
+    uint8_t mode;             /**< 0 = text, 1 = KISS (internal state) */
+    uint8_t kiss_has_payload; /**< non-FEND bytes forwarded in current KISS frame */
     char line[UART_RX_DEMUX_LINE_MAX];
     size_t line_len;
     uart_rx_text_line_cb text_cb;

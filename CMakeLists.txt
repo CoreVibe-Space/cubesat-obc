@@ -92,6 +92,25 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra -pedantic")
 # Include directories
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include)
 
+# Vendored micro-ecc (portable C, secp256k1 only) for OTA signature checks.
+add_library(micro_ecc STATIC
+    third_party/micro-ecc/uECC.c
+)
+target_include_directories(micro_ecc PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/micro-ecc
+)
+target_compile_definitions(micro_ecc PUBLIC
+    uECC_PLATFORM=0
+    uECC_SUPPORTS_secp160r1=0
+    uECC_SUPPORTS_secp192r1=0
+    uECC_SUPPORTS_secp224r1=0
+    uECC_SUPPORTS_secp256r1=0
+    uECC_SUPPORTS_secp256k1=1
+    uECC_OPTIMIZATION_LEVEL=2
+    uECC_SQUARE_FUNC=0
+)
+target_compile_options(micro_ecc PRIVATE -w)
+
 # Add host-specific stubs only for non-Pico builds
 if(NOT PICO_BUILD)
     include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include/host)

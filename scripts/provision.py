@@ -32,15 +32,20 @@ from typing import Any
 
 PROVISIONING_BASE = 0x10312000
 BOOT_ID_BASE = 0x10313000
+OTA_KEY_BASE = 0x10315000
 SECTOR_SIZE = 0x1000
 RECORD_SIZE = 104
 BOOT_ID_RECORD_SIZE = 32
+OTA_KEY_RECORD_SIZE = 48
+OTA_KEY_FINGERPRINT_SIZE = 32
 SAT_ID_FIELD_SIZE = 16
 PSK_SIZE = 32
 MAX_KEYS = 2
 RECORD_MAGIC = b"OBSPROV1"
 BOOT_ID_MAGIC = b"OBBSID01"
+OTA_KEY_MAGIC = b"OBOTAKEY"
 RECORD_VERSION = 1
+OTA_KEY_RECORD_VERSION = 1
 
 UF2_MAGIC_START0 = 0x0A324655
 UF2_MAGIC_START1 = 0x9E5D5157
@@ -174,6 +179,44 @@ def encode_boot_id_record(boot_id: int = 0) -> bytes:
     return record
 
 
+def validate_ota_fingerprint(raw: bytes) -> bytes:
+    """Validate a 32-byte OTA signing-key fingerprint (SHA-256 of raw pubkey)."""
+    if len(raw) != OTA_KEY_FINGERPRINT_SIZE:
+        raise BundleError("OTA key fingerprint must be 32 bytes (64 hex characters)")
+    if len(set(raw)) == 1:
+        raise BundleError("OTA key fingerprint is blank (all 0x00 or all 0xFF)")
+    return raw
+
+
+def encode_ota_key_record(fingerprint: bytes) -> bytes:
+    """Encode the 48-byte OTA signing-key fingerprint record."""
+    fingerprint = validate_ota_fingerprint(fingerprint)
+    body = OTA_KEY_MAGIC + struct.pack("<B3s", OTA_KEY_RECORD_VERSION, b"\x00" * 3) + fingerprint
+    crc = zlib.crc32(body) & 0xFFFFFFFF
+    record = body + struct.pack("<I", crc)
+    if len(record) != OTA_KEY_RECORD_SIZE:
+        raise AssertionError(f"unexpected OTA key record size {len(record)}")
+    return record
+
+
+def decode_ota_key_record(record: bytes) -> bytes:
+    """Decode/validate an OTA key record and return the 32-byte fingerprint."""
+    if len(record) < OTA_KEY_RECORD_SIZE:
+        raise BundleError("OTA key record too short")
+    body = record[: OTA_KEY_RECORD_SIZE - 4]
+    (crc_stored,) = struct.unpack("<I", record[OTA_KEY_RECORD_SIZE - 4 : OTA_KEY_RECORD_SIZE])
+    if (zlib.crc32(body) & 0xFFFFFFFF) != crc_stored:
+        raise BundleError("OTA key CRC mismatch")
+    if record[:8] != OTA_KEY_MAGIC:
+        raise BundleError("OTA key bad magic")
+    version, reserved = struct.unpack("<B3s", record[8:12])
+    if version != OTA_KEY_RECORD_VERSION:
+        raise BundleError(f"unsupported OTA key version {version}")
+    if reserved != b"\x00" * 3:
+        raise BundleError("OTA key reserved bytes not zero")
+    return validate_ota_fingerprint(record[12:44])
+
+
 def record_to_sector(record: bytes) -> bytes:
     if len(record) > SECTOR_SIZE:
         raise BundleError("record larger than sector")
@@ -265,13 +308,18 @@ def build_uf2(sectors: list[tuple[int, bytes]]) -> bytes:
     return bytes(out)
 
 
-def build_provisioning_image(bundles: list[dict[str, Any]]) -> bytes:
+def build_provisioning_image(bundles: list[dict[str, Any]],
+                             ota_fingerprint: bytes | None = None) -> bytes:
     prov_record = encode_provisioning_record(bundles)
     boot_record = encode_boot_id_record(0)
-    return build_uf2([
+    sectors = [
         (PROVISIONING_BASE, record_to_sector(prov_record)),
         (BOOT_ID_BASE, record_to_sector(boot_record)),
-    ])
+    ]
+    if ota_fingerprint is not None:
+        ota_record = encode_ota_key_record(ota_fingerprint)
+        sectors.append((OTA_KEY_BASE, record_to_sector(ota_record)))
+    return build_uf2(sectors)
 
 
 def cmd_generate(args: argparse.Namespace) -> int:
@@ -328,18 +376,46 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ota_key(args: argparse.Namespace) -> int:
+    try:
+        raw = bytes.fromhex(args.fingerprint)
+    except ValueError as exc:
+        raise BundleError("--fingerprint is not valid hexadecimal") from exc
+    fingerprint = validate_ota_fingerprint(raw)
+    record = encode_ota_key_record(fingerprint)
+    image = build_uf2([(OTA_KEY_BASE, record_to_sector(record))])
+    out_path = Path(args.out)
+    out_path.write_bytes(image)
+    print(
+        f"Wrote {out_path}: sectors=1 blocks={len(image) // 512} "
+        f"(ota_key_at=0x{OTA_KEY_BASE:08X}); SL1 records and boot_id untouched"
+    )
+    return 0
+
+
 def cmd_image(args: argparse.Namespace) -> int:
     bundles = [load_bundle(args.bundle)]
     if args.secondary:
         bundles.append(load_bundle(args.secondary))
-    image = build_provisioning_image(bundles)
+    ota_fingerprint = None
+    if args.ota_fingerprint is not None:
+        try:
+            raw = bytes.fromhex(args.ota_fingerprint)
+        except ValueError as exc:
+            raise BundleError("--ota-fingerprint is not valid hexadecimal") from exc
+        ota_fingerprint = validate_ota_fingerprint(raw)
+    image = build_provisioning_image(bundles, ota_fingerprint)
     out_path = Path(args.out)
     out_path.write_bytes(image)
     ids = ",".join(str(b["key_id"]) for b in bundles)
+    sectors = 3 if ota_fingerprint is not None else 2
+    where = (
+        f"record_at=0x{PROVISIONING_BASE:08X}, boot_id_at=0x{BOOT_ID_BASE:08X}"
+        + (f", ota_key_at=0x{OTA_KEY_BASE:08X}" if ota_fingerprint is not None else "")
+    )
     print(
         f"Wrote {out_path}: sat_id={bundles[0]['sat_id']} key_ids={ids} "
-        f"sectors=2 blocks={len(image) // 512} "
-        f"(record_at=0x{PROVISIONING_BASE:08X}, boot_id_at=0x{BOOT_ID_BASE:08X})"
+        f"sectors={sectors} blocks={len(image) // 512} ({where})"
     )
     return 0
 
@@ -365,8 +441,23 @@ def main(argv: list[str] | None = None) -> int:
     p_img = sub.add_parser("image", help="build a BOOTSEL UF2 with provisioning records")
     p_img.add_argument("bundle")
     p_img.add_argument("--secondary", help="optional secondary bundle for key rotation")
+    p_img.add_argument(
+        "--ota-fingerprint",
+        help="SHA-256 fingerprint (64 hex chars) of the 64-byte raw OTA signing public key",
+    )
     p_img.add_argument("--out", required=True)
     p_img.set_defaults(func=cmd_image)
+
+    p_ota = sub.add_parser(
+        "ota-key", help="build a BOOTSEL UF2 with only the OTA key fingerprint record"
+    )
+    p_ota.add_argument(
+        "--fingerprint",
+        required=True,
+        help="SHA-256 fingerprint (64 hex chars) of the 64-byte raw OTA signing public key",
+    )
+    p_ota.add_argument("--out", required=True)
+    p_ota.set_defaults(func=cmd_ota_key)
 
     args = parser.parse_args(argv)
     try:

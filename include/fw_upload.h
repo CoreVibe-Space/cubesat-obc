@@ -66,6 +66,7 @@ extern "C"
     uint32_t received;       /**< Bytes received so far            */
     uint32_t chunk_count;    /**< Number of chunks received        */
     uint8_t target_slot;     /**< BOOT_SLOT_A / BOOT_SLOT_B       */
+    uint16_t image_rollback; /**< Verified image rollback version  */
   } fw_upload_status_t;
 
   /* ------------------------------------------------------------------ */
@@ -89,33 +90,53 @@ extern "C"
   /**
    * @brief Write one chunk of firmware data to W25Q64 staging.
    *
-   * Chunks are written sequentially at FW_STAGING_OFFSET.
+   * Chunks are packed sequentially at FW_STAGING_OFFSET in receive order, so
+   * the chunk length may be any value up to FW_UPLOAD_CHUNK_SIZE (the SL1
+   * command plaintext limit is 224 bytes, i.e. at most 219 data bytes per
+   * chunk); the last chunk may be shorter.
    *
-   * @param seq  Chunk sequence number (0-based).
-   * @param data  Chunk payload (FW_UPLOAD_CHUNK_SIZE bytes, last may be shorter).
-   * @param len   Length of this chunk (<= FW_UPLOAD_CHUNK_SIZE).
-   * @return 0 on success, -1 if state != RECEIVING, -2 if seq mismatch.
+   * @param seq  Chunk sequence number (0-based, must match chunk_count).
+   * @param data  Chunk payload.
+   * @param len   Length of this chunk (1..FW_UPLOAD_CHUNK_SIZE and not
+   *              exceeding the declared total_size).
+   * @return 0 on success, -1 if state != RECEIVING, -2 if seq mismatch or
+   *         invalid length.
    */
   int fw_upload_write_chunk(uint32_t seq, const uint8_t *data, uint32_t len);
 
   /**
-   * @brief Verify the staging buffer CRC32 against the expected CRC.
+   * @brief Verify the staged image: CRC32, length, signature and rollback.
    *
-   * Reads the entire staging buffer from W25Q64, computes CRC32, and
-   * compares against expected_crc from fw_upload_start().
+   * Reads the entire staging buffer, checks the CRC32 against expected_crc,
+   * verifies the picotool-compatible signature/metadata against the
+   * provisioned OTA key fingerprint (ota_key_load) and rejects images whose
+   * rollback version is below the persisted anti-rollback counter
+   * (boot_meta_get_min_rollback).
    *
-   * @return 0 on match, -1 on mismatch, -2 if not in COMPLETE state.
+   * Return codes:
+   *   0  image verified (state becomes FW_STATE_VERIFIED)
+   *  -1  CRC32 mismatch
+   *  -2  wrong state (requires FW_STATE_COMPLETE)
+   *  -3  signature/metadata verification failed (unsigned, tampered, wrong key)
+   *  -4  rollback version below the persisted anti-rollback counter
+   *  -5  OTA signing key fingerprint not provisioned or corrupt
+   *  -6  staging read failure
+   * On failure the upload state becomes FW_STATE_FAILED; commit is impossible.
    */
   int fw_upload_verify(void);
 
   /**
    * @brief Commit the staged firmware to the inactive internal flash slot.
    *
-   * Programs the inactive slot from W25Q64 staging via flash_range_erase()
-   * and flash_range_program().  This operation is BLOCKING and must be
-   * called with interrupts disabled or inside a critical section.
+   * Requires FW_STATE_VERIFIED (a successful fw_upload_verify()). Programs
+   * the inactive slot from W25Q64 staging via flash_range_erase() and
+   * flash_range_program(), re-checks the staged CRC, writes the verified
+   * rollback version to the slot metadata and advances the persisted
+   * anti-rollback counter. The active slot is never touched; abort() before
+   * commit leaves both slots unchanged. This operation is BLOCKING.
    *
-   * @return 0 on success, -1 on failure.
+   * @return 0 on success, -1 on staging read/CRC/flash failure, -2 if the
+   *         upload is not in FW_STATE_VERIFIED.
    */
   int fw_upload_commit(void);
 

@@ -18,6 +18,7 @@ void uart_rx_demux_init(uart_rx_demux_t *demux, uart_rx_text_line_cb text_cb, vo
     return;
   }
   demux->mode = DEMUX_MODE_TEXT;
+  demux->kiss_has_payload = 0u;
   demux->line_len = 0u;
   demux->line[0] = '\0';
   demux->text_cb = text_cb;
@@ -35,13 +36,28 @@ void uart_rx_demux_feed(uart_rx_demux_t *demux, uint8_t byte)
 
   if (demux->mode == DEMUX_MODE_KISS)
   {
+    if (byte == UART_RX_DEMUX_FEND)
+    {
+      /* Forward the delimiter, then return to text mode only if this frame
+       * carried payload bytes. An empty FEND (no payload since the frame
+       * started) is a repeated start delimiter, e.g. after a FEND byte was
+       * dropped on the radio link: stay in KISS so the next complete frame
+       * is forwarded to the decoder instead of latching out of phase. */
+      if (demux->kiss_cb != NULL)
+      {
+        demux->kiss_cb(byte, demux->kiss_ctx);
+      }
+      if (demux->kiss_has_payload != 0u)
+      {
+        demux->mode = DEMUX_MODE_TEXT;
+        demux->kiss_has_payload = 0u;
+      }
+      return;
+    }
+    demux->kiss_has_payload = 1u;
     if (demux->kiss_cb != NULL)
     {
       demux->kiss_cb(byte, demux->kiss_ctx);
-    }
-    if (byte == UART_RX_DEMUX_FEND)
-    {
-      demux->mode = DEMUX_MODE_TEXT;
     }
     return;
   }
@@ -52,6 +68,7 @@ void uart_rx_demux_feed(uart_rx_demux_t *demux, uint8_t byte)
     demux->line_len = 0u;
     demux->line[0] = '\0';
     demux->mode = DEMUX_MODE_KISS;
+    demux->kiss_has_payload = 0u;
     if (demux->kiss_cb != NULL)
     {
       demux->kiss_cb(byte, demux->kiss_ctx);

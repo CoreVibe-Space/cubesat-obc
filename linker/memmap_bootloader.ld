@@ -8,7 +8,8 @@
 MEMORY
 {
     FLASH(rx) : ORIGIN = 0x10000000, LENGTH = 64K
-    RAM(rwx) : ORIGIN =  0x20000000, LENGTH = 128k
+    RAM(rwx) : ORIGIN =  0x20000000, LENGTH = 112k
+    BOOT_STACK(rwx) : ORIGIN = 0x2001C000, LENGTH = 16k
     SCRATCH_X(rwx) : ORIGIN = 0x20080000, LENGTH = 4k
     SCRATCH_Y(rwx) : ORIGIN = 0x20081000, LENGTH = 4k
 }
@@ -173,16 +174,16 @@ SECTIONS
 
     .stack_dummy (NOLOAD): {
         KEEP(*(.stack*))
-    } > SCRATCH_Y
+    } > BOOT_STACK
 
     .flash_end : {
         KEEP(*(.embedded_end_block*))
         PROVIDE(__flash_binary_end = .);
     } > FLASH =0xaa
 
-    __StackLimit = ORIGIN(RAM) + LENGTH(RAM);
+    __StackLimit = ORIGIN(BOOT_STACK);
     __StackOneTop = ORIGIN(SCRATCH_X) + LENGTH(SCRATCH_X);
-    __StackTop = ORIGIN(SCRATCH_Y) + LENGTH(SCRATCH_Y);
+    __StackTop = ORIGIN(BOOT_STACK) + LENGTH(BOOT_STACK);
     __StackOneBottom = __StackOneTop - SIZEOF(.stack1_dummy);
     __StackBottom = __StackTop - SIZEOF(.stack_dummy);
     PROVIDE(__stack = __StackTop);

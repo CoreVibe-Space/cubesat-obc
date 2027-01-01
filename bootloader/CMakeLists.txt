@@ -13,6 +13,10 @@ add_executable(cubesat_obc_bootloader
     crc32.c
     spi_flash.c
     ../src/core/boot_log.c
+    ../src/core/ota_verify.c
+    ../src/core/ota_sha256.c
+    ../src/core/ota_key.c
+    ../src/core/ota_policy.c
 )
 
 target_compile_definitions(cubesat_obc_bootloader PRIVATE
@@ -34,6 +38,7 @@ target_link_libraries(cubesat_obc_bootloader PRIVATE
     hardware_gpio
     hardware_sync
     pico_stdlib
+    micro_ecc
 )
 
 # Set custom linker script for bootloader at 0x10000000
@@ -45,6 +50,24 @@ pico_set_linker_script(cubesat_obc_bootloader
 pico_add_extra_outputs(cubesat_obc_bootloader)
 
 message(STATUS "Bootloader target: cubesat_obc_bootloader")
+
+# Optional bench-debug build: expose bootloader prints on USB CDC (and wait
+# briefly for a host to attach) so flashing/verification can be observed.
+option(BOOTLOADER_USB_DEBUG "Enable bootloader USB CDC logging for bench debug" OFF)
+if(BOOTLOADER_USB_DEBUG)
+    target_compile_definitions(cubesat_obc_bootloader PRIVATE
+        PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=3000
+    )
+    pico_enable_stdio_usb(cubesat_obc_bootloader 1)
+    pico_enable_stdio_uart(cubesat_obc_bootloader 1)
+endif()
+
+# Optional bench-debug tracing: write boot progress markers to a spare
+# reserved flash sector (0x10317000) readable via BOOTSEL/picotool.
+option(BOOTLOADER_TRACE "Enable bootloader flash trace markers for bench debug" OFF)
+if(BOOTLOADER_TRACE)
+    target_compile_definitions(cubesat_obc_bootloader PRIVATE BOOTLOADER_TRACE=1)
+endif()
 
 # ── Blink Test ────────────────────────────────────────────────────────
 # Minimal smoke test for the bootloader binary layout. If this blinks

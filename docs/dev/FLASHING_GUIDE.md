@@ -1,5 +1,12 @@
 # Flashing Guide — Combined UF2 (Bootloader + Firmware)
 
+> **S3 signed OTA (2026-12-31):** the bootloader now requires a signed image.
+> Flash the combined UF2 built from `cubesat_obc_pico.signed.uf2` (see
+> [SIGNED_OTA_V1.md](../security/SIGNED_OTA_V1.md)) together with the
+> provisioning UF2 that carries the matching OTA key fingerprint
+> (`scripts/provision.py image --ota-fingerprint ...`). Unsigned images are
+> rejected (fail closed).
+
 ## Overview
 
 The **combined UF2** (`cubesat_obc_combined.uf2`) contains both the bootloader

@@ -172,6 +172,29 @@ run_pico_build() {
     sz=$(stat -c%s "${ARTIFACTS}/cubesat_obc_pico.uf2" 2>/dev/null || echo "?")
     pass "Pico firmware: PASS — .uf2 size: ${sz} bytes"
     arm-none-eabi-size "${BUILD_PICO}/src/cubesat_obc_pico.elf" 2>/dev/null || true
+
+    # Optional S3 signed OTA image. Provide OTA_SIGNING_KEY (secp256k1 PEM)
+    # and OTA_ROLLBACK; OTA_MAJOR/OTA_MINOR default to 1.0. The private key
+    # must be an offline/CI secret and is never printed or stored.
+    if [[ -n "${OTA_SIGNING_KEY:-}" && -n "${OTA_ROLLBACK:-}" ]]; then
+      if python3 "${REPO_ROOT}/scripts/sign_firmware.py" \
+           --in "${ARTIFACTS}/cubesat_obc_pico.bin" \
+           --key "${OTA_SIGNING_KEY}" \
+           --out "${ARTIFACTS}/cubesat_obc_pico.signed.bin" \
+           --uf2-out "${ARTIFACTS}/cubesat_obc_pico.signed.uf2" \
+           --major "${OTA_MAJOR:-1}" --minor "${OTA_MINOR:-0}" \
+           --rollback "${OTA_ROLLBACK}" \
+           --fingerprint-file "${ARTIFACTS}/cubesat_obc_pico.ota_fingerprint.txt" \
+           2>&1 | tee -a "$ARTIFACTS/build.log"; then
+        pass "Signed firmware: PASS"
+      else
+        fail "Signed firmware: FAIL"
+        record 1 "pico-sign"
+        rc=1
+      fi
+    else
+      info "Signed firmware: SKIPPED (set OTA_SIGNING_KEY and OTA_ROLLBACK to sign)"
+    fi
   else
     fail "Pico firmware: FAIL"
   fi
@@ -212,14 +235,18 @@ run_bootloader_build() {
     pass "Bootloader: PASS — .uf2 size: ${sz} bytes"
     arm-none-eabi-size "${BUILD_PICO}/bootloader/cubesat_obc_bootloader.elf" 2>/dev/null || true
 
-    # Generate combined firmware + bootloader UF2 (dual-slot boot)
-    if [[ -f "${ARTIFACTS}/cubesat_obc_bootloader.uf2" && \
-          -f "${ARTIFACTS}/cubesat_obc_pico.uf2" ]]; then
+    # Generate combined firmware + bootloader UF2 (dual-slot boot).
+    # Prefer the signed firmware UF2 when present (S3 bootloader requires it).
+    local fw_uf2="${ARTIFACTS}/cubesat_obc_pico.uf2"
+    if [[ -f "${ARTIFACTS}/cubesat_obc_pico.signed.uf2" ]]; then
+      fw_uf2="${ARTIFACTS}/cubesat_obc_pico.signed.uf2"
+    fi
+    if [[ -f "${ARTIFACTS}/cubesat_obc_bootloader.uf2" && -f "$fw_uf2" ]]; then
       local combine="${REPO_ROOT}/scripts/combine_uf2.py"
       if [[ -f "$combine" ]]; then
         python3 "$combine" \
           "${ARTIFACTS}/cubesat_obc_bootloader.uf2" \
-          "${ARTIFACTS}/cubesat_obc_pico.uf2" \
+          "$fw_uf2" \
           "${ARTIFACTS}/cubesat_obc_combined.uf2" \
           2>&1 | tee -a "$ARTIFACTS/build.log"
       fi
