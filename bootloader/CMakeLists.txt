@@ -13,6 +13,10 @@ add_executable(cubesat_obc_bootloader
     crc32.c
     spi_flash.c
     ../src/core/boot_log.c
+    ../src/core/ota_verify.c
+    ../src/core/ota_sha256.c
+    ../src/core/ota_key.c
+    ../src/core/ota_policy.c
 )
 
 target_compile_definitions(cubesat_obc_bootloader PRIVATE
@@ -34,6 +38,7 @@ target_link_libraries(cubesat_obc_bootloader PRIVATE
     hardware_gpio
     hardware_sync
     pico_stdlib
+    micro_ecc
 )
 
 # Set custom linker script for bootloader at 0x10000000

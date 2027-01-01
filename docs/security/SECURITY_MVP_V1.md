@@ -1,5 +1,11 @@
 # Security MVP v1 — Scope, Threat Model and Cross-Project Plan
 
+> **Implementation status (2026-12-31):** S0–S3 implemented — S1 (#27 command
+> validation/trust model), S1b (#29 provisioning/keystore), S2 (#30 SL1) and
+> S3 (#31 signed OTA, see [SIGNED_OTA_V1.md](SIGNED_OTA_V1.md)). S4 HIL
+> scenario 7 (signed OTA over HC-12) and final docs closure remain open in
+> the cross-project tracker.
+
 **Status:** Draft S0 (scope approval pending; implementation starts in S1)
 **Repositories:** `CoreVibe-Space/cubesat-obc` (OBC firmware, bootloader, protocol
 contract), `CoreVibe-Space/cubesat-project` (ground station, bridge,
@@ -49,11 +55,15 @@ confidentiality, satellite availability.
    it cannot persist a new `boot_id`. Receiver persists its last accepted
    state; command state is persisted before side effects.
 5. **OTA**: firmware images signed with **ECDSA secp256k1 / SHA-256** in the
-   RP2350 `picotool seal` format. The public-key fingerprint is provisioned in
-   OTP; the bootloader verifies signature and version (anti-rollback) before
-   accepting/committing an image. Upload commands require an authenticated
-   SL1 session. Image signature verification is mandatory; irreversible
-   bootrom enforcement is deferred (section 6).
+   RP2350 `picotool seal` format. The public-key fingerprint is provisioned
+   out-of-band: the v1 implementation stores it in a dedicated internal-flash
+   provisioning record (`0x10315000`, see
+   [PROVISIONING_V1.md](PROVISIONING_V1.md) and
+   [SIGNED_OTA_V1.md](SIGNED_OTA_V1.md)); OTP `BOOTKEY` enrollment belongs to
+   the deferred hardening in section 6. The bootloader verifies signature and
+   version (anti-rollback) before accepting/committing an image. Upload
+   commands require an authenticated SL1 session. Image signature verification
+   is mandatory; irreversible bootrom enforcement is deferred (section 6).
 6. **Command hardening (#79)**: one command registry, strict payload length
    validation, armed/privileged gating for dangerous commands (`REBOOT`,
    `MODE=`, `DEPLOY`, calibration, `FW_UPLOAD_*`), rate limit, silent drop +

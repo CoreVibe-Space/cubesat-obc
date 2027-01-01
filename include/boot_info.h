@@ -33,10 +33,13 @@ extern "C"
   /* Boot-status flags                                                   */
   /* ------------------------------------------------------------------ */
 
-#define BOOT_STATUS_FLAG_CRC_OK (1u << 0)    /**< Last CRC matched    */
-#define BOOT_STATUS_FLAG_WDT_ARMED (1u << 1) /**< Watchdog armed      */
-#define BOOT_STATUS_FLAG_FALLBACK (1u << 2)  /**< Fallback slot used  */
-#define BOOT_STATUS_FLAG_GOLDEN (1u << 3)    /**< Golden restore done */
+#define BOOT_STATUS_FLAG_CRC_OK (1u << 0)            /**< Last CRC matched            */
+#define BOOT_STATUS_FLAG_WDT_ARMED (1u << 1)         /**< Watchdog armed              */
+#define BOOT_STATUS_FLAG_FALLBACK (1u << 2)          /**< Fallback slot used          */
+#define BOOT_STATUS_FLAG_GOLDEN (1u << 3)            /**< Golden restore done         */
+#define BOOT_STATUS_FLAG_SIG_OK (1u << 4)            /**< Signature verified (S3)     */
+#define BOOT_STATUS_FLAG_SIG_FAIL (1u << 5)          /**< Signature/key check failed  */
+#define BOOT_STATUS_FLAG_ROLLBACK_REJECTED (1u << 6) /**< Rollback version rejected   */
 
   /* ------------------------------------------------------------------ */
   /* Slot identifiers                                                    */
