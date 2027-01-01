@@ -16,7 +16,8 @@
  *   0x10312000 – 0x10312FFF: SL1 key provisioning record (4 KB)
  *   0x10313000 – 0x10313FFF: SL1 boot_id record          (4 KB)
  *   0x10314000 – 0x10314FFF: SL1 replay state record     (4 KB)
- *   0x10315000 – 0x103FFFFF: Reserved     (940 KB)
+ *   0x10315000 – 0x10315FFF: OTA signing key fingerprint (4 KB)
+ *   0x10316000 – 0x103FFFFF: Reserved     (936 KB)
  *
  * Spec ref: Golden Image + Dual Boot SDD, bootloader/spec.md
  */
@@ -96,9 +97,16 @@ extern "C"
 #define KEY_STORE_BOOT_ID_BASE (KEY_STORE_PROVISIONING_BASE + KEY_STORE_SECTOR_SIZE)
 #define SECURE_LINK_STATE_BASE (KEY_STORE_BOOT_ID_BASE + KEY_STORE_SECTOR_SIZE)
 
+/* OTA signing-key fingerprint record (S3 signed OTA, see include/ota_key.h).
+ * Written out-of-band by the provisioning UF2 (scripts/provision.py). */
+#define OTA_KEY_BASE (SECURE_LINK_STATE_BASE + KEY_STORE_SECTOR_SIZE)
+
   _Static_assert(SECURE_LINK_STATE_BASE + KEY_STORE_SECTOR_SIZE <=
                      INTERNAL_FLASH_RESERVED + INTERNAL_FLASH_RESERVED_SZ,
                  "key_store/secure_link: state sectors exceed reserved flash area");
+  _Static_assert(OTA_KEY_BASE + KEY_STORE_SECTOR_SIZE <=
+                     INTERNAL_FLASH_RESERVED + INTERNAL_FLASH_RESERVED_SZ,
+                 "ota_key: OTA key sector exceeds reserved flash area");
 
   /* ------------------------------------------------------------------ */
   /* Image slot metadata structure (per slot)                             */
