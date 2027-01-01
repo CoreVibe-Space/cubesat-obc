@@ -16,6 +16,8 @@ out/
 *.a
 *.elf
 *.bin
+# OTA verification fixtures are tiny committed test images despite *.bin
+!tests/fixtures/ota/*.bin
 *.hex
 *.uf2
 *.map
