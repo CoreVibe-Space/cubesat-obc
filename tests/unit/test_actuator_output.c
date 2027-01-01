@@ -516,14 +516,17 @@ static void test_rw_bench_override(void)
   CHECK(s_pin_level[RW3_DIR_PIN] == true, "bench -cmd -> DIR high");
   CHECK(FPEQ(s_rw_duty[2], 0.75f), "bench -cmd -> duty = 1-|c|");
 
-  /* Clear zeroes the overridden axes and returns control to the controller. */
-  actuator_output_rw_bench_clear();
-  CHECK(s_pin_level[RW1_DIR_PIN] == false, "clear -> DIR low");
-  CHECK(FPEQ(s_rw_duty[0], 0.0f), "clear -> duty 0");
-  CHECK(s_pin_level[RW3_DIR_PIN] == false, "clear -> DIR2 low");
-  CHECK(FPEQ(s_rw_duty[2], 0.0f), "clear -> duty2 0");
+  /* Stop zeroes the overridden axes and holds them latched at zero: the
+   * controller must not resume driving until the RW group is disabled. */
+  actuator_output_rw_bench_stop();
+  CHECK(s_pin_level[RW1_DIR_PIN] == false, "stop -> DIR low");
+  CHECK(FPEQ(s_rw_duty[0], 0.0f), "stop -> duty 0");
+  CHECK(s_pin_level[RW3_DIR_PIN] == false, "stop -> DIR2 low");
+  CHECK(FPEQ(s_rw_duty[2], 0.0f), "stop -> duty2 0");
   actuator_output_rw_set(0, 0.6f);
-  CHECK(FPEQ(s_rw_duty[0], 0.6f), "controller resumes after clear");
+  CHECK(FPEQ(s_rw_duty[0], 0.0f), "controller stays suppressed after stop");
+  actuator_output_rw_set(2, 0.6f);
+  CHECK(FPEQ(s_rw_duty[2], 0.0f), "controller stays suppressed on axis 3 after stop");
 
   /* Leaving the RW mode clears a live override. */
   CHECK(actuator_output_rw_bench_set(0, 0.4f), "bench_set again");

@@ -387,7 +387,7 @@ static bool s_mock_rw_bench_set_ok = true;
 static int s_mock_rw_bench_set_calls = 0;
 static uint8_t s_mock_rw_bench_axis = 0xFF;
 static float s_mock_rw_bench_value = 0.0f;
-static int s_mock_rw_bench_clear_calls = 0;
+static int s_mock_rw_bench_stop_calls = 0;
 
 bool actuator_output_rw_bench_set(uint8_t axis, float command)
 {
@@ -397,9 +397,9 @@ bool actuator_output_rw_bench_set(uint8_t axis, float command)
   return s_mock_rw_bench_set_ok;
 }
 
-void actuator_output_rw_bench_clear(void)
+void actuator_output_rw_bench_stop(void)
 {
-  s_mock_rw_bench_clear_calls++;
+  s_mock_rw_bench_stop_calls++;
 }
 
 // Forward declaration of the text command runner (defined in command_task_test.c)
@@ -516,7 +516,7 @@ void reset_mocks()
   s_mock_rw_bench_set_calls = 0;
   s_mock_rw_bench_axis = 0xFF;
   s_mock_rw_bench_value = 0.0f;
-  s_mock_rw_bench_clear_calls = 0;
+  s_mock_rw_bench_stop_calls = 0;
 }
 
 void test_command_echo()
@@ -1003,7 +1003,7 @@ void test_command_csp_rw_test_negative_and_stop(void)
   pkt->length = 3;
 
   process_command_packet_authorized(mock_conn, pkt, true);
-  assert(s_mock_rw_bench_clear_calls == 1);
+  assert(s_mock_rw_bench_stop_calls == 1);
   assert(s_mock_rw_bench_set_calls == 0);
   assert(last_response_data[1] == 0);
   printf("test_command_csp_rw_test_negative_and_stop PASS\n");
@@ -1820,8 +1820,8 @@ void test_text_rw_test_stop(void)
   test_run_text_command("RW_TEST STOP");
   const char *out = test_get_uart_output();
 
-  assert(s_mock_rw_bench_clear_calls == 1);
-  assert(strstr(out, "RW_TEST: cleared") != NULL);
+  assert(s_mock_rw_bench_stop_calls == 1);
+  assert(strstr(out, "RW_TEST: stopped") != NULL);
   printf("test_text_rw_test_stop PASS\n");
 }
 

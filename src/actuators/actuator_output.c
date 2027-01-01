@@ -40,7 +40,8 @@ static volatile bool s_mtq_active = false;
 static volatile bool s_safe_latched = false;
 
 /* Bench override (RW_TEST): per-axis fixed command that suppresses
- * controller writes until cleared, group disabled, or SAFE applied. */
+ * controller writes until the group is disabled or SAFE is applied.
+ * actuator_output_rw_bench_stop() zeroes the axis but keeps the latch. */
 static volatile bool s_rw_bench_active[3] = {false, false, false};
 
 static void rw_bench_reset(void)
@@ -263,7 +264,7 @@ bool actuator_output_rw_bench_set(uint8_t axis, float command)
   return true;
 }
 
-void actuator_output_rw_bench_clear(void)
+void actuator_output_rw_bench_stop(void)
 {
   for (uint8_t i = 0; i < ACTUATOR_AXES; i++)
   {
@@ -271,7 +272,6 @@ void actuator_output_rw_bench_clear(void)
     {
       continue;
     }
-    s_rw_bench_active[i] = false;
     if (!s_safe_latched && s_rail_enabled && s_rw_active)
     {
       command_axis(s_rw_dir_pins[i], i, 0.0f, pwm_hal_rw_set_duty);

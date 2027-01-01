@@ -92,8 +92,8 @@ extern "C"
    * @brief Bench-only override: drive one reaction-wheel axis directly.
    *
    * Sets a fixed signed command on @p axis and suppresses controller writes
-   * (`actuator_output_rw_set`) for that axis until it is cleared, the RW
-   * group is disabled, or a SAFE output state is applied.
+   * (`actuator_output_rw_set`) for that axis until the RW group is disabled
+   * or a SAFE output state is applied.
    *
    * @param axis    0..2
    * @param command Signed command in [-1, 1] (clamped; non-finite -> 0).
@@ -102,11 +102,14 @@ extern "C"
   bool actuator_output_rw_bench_set(uint8_t axis, float command);
 
   /**
-   * @brief Clear every bench override and return those axes to zero.
+   * @brief Stop every bench-overridden axis and hold it at zero.
    *
-   * No-op when no override is active. Safe to call from task context.
+   * Drives each overridden axis to command 0 and keeps the override latched
+   * so the attitude controller cannot resume driving that axis until the RW
+   * group is disabled (mode change) or SAFE outputs are applied. No-op when
+   * no override is active.
    */
-  void actuator_output_rw_bench_clear(void);
+  void actuator_output_rw_bench_stop(void);
 
   /**
    * @brief Command a magnetorquer axis with a signed normalised value.

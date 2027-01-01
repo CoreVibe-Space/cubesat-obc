@@ -85,9 +85,9 @@ static void rw_test_check_timeout(void)
   if (s_rw_test_active && (int32_t)(xTaskGetTickCount() - s_rw_test_deadline) >= 0)
   {
     s_rw_test_active = false;
-    actuator_output_rw_bench_clear();
+    actuator_output_rw_bench_stop();
 #ifdef PICO_BUILD
-    uart1_puts_safe("[CMD] RW_TEST: timeout, cleared\r\n");
+    uart1_puts_safe("[CMD] RW_TEST: timeout, stopped\r\n");
 #endif
   }
 }
@@ -116,7 +116,7 @@ static uint8_t rw_test_apply(uint8_t axis1, float value)
 
 static void rw_test_stop(void)
 {
-  actuator_output_rw_bench_clear();
+  actuator_output_rw_bench_stop();
   s_rw_test_active = false;
 }
 
@@ -910,7 +910,7 @@ static void cmd_rw_test(const char *cmd)
   if (strcasecmp(arg, "STOP") == 0)
   {
     rw_test_stop();
-    uart1_puts_safe("[CMD] RW_TEST: cleared\r\n");
+    uart1_puts_safe("[CMD] RW_TEST: stopped\r\n");
     return;
   }
 
