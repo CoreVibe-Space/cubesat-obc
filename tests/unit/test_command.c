@@ -951,6 +951,111 @@ void test_command_csp_deploy_fmm_error(void)
   printf("test_command_csp_deploy_fmm_error PASS\n");
 }
 
+/* ---- CSP CMD_RW_TEST (bench override) ---- */
+
+void test_command_csp_rw_test_set(void)
+{
+  reset_mocks();
+  mock_current_mode = FM_DIAGNOSTIC;
+  csp_conn_t *mock_conn = NULL;
+  csp_packet_t *pkt = csp_buffer_get(0);
+
+  csp_command_packet_t *cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_RW_TEST;
+  cmd->payload[0] = 1;    /* axis 1 */
+  cmd->payload[1] = 0x14; /* +20 % */
+  pkt->length = 3;
+
+  process_command_packet_authorized(mock_conn, pkt, true);
+
+  assert(s_mock_rw_bench_set_calls == 1);
+  assert(s_mock_rw_bench_axis == 0);
+  assert(s_mock_rw_bench_value > 0.199f && s_mock_rw_bench_value < 0.201f);
+  assert(last_response_len == 2);
+  assert(last_response_data[0] == CMD_RW_TEST);
+  assert(last_response_data[1] == 0);
+  printf("test_command_csp_rw_test_set PASS\n");
+}
+
+void test_command_csp_rw_test_negative_and_stop(void)
+{
+  reset_mocks();
+  mock_current_mode = FM_DIAGNOSTIC;
+  csp_conn_t *mock_conn = NULL;
+  csp_packet_t *pkt = csp_buffer_get(0);
+
+  csp_command_packet_t *cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_RW_TEST;
+  cmd->payload[0] = 3;            /* axis 3 */
+  cmd->payload[1] = (uint8_t)-20; /* -20 % */
+  pkt->length = 3;
+
+  process_command_packet_authorized(mock_conn, pkt, true);
+  assert(s_mock_rw_bench_axis == 2);
+  assert(s_mock_rw_bench_value > -0.201f && s_mock_rw_bench_value < -0.199f);
+
+  reset_mocks();
+  pkt = csp_buffer_get(0);
+  cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_RW_TEST;
+  cmd->payload[0] = 0; /* STOP */
+  cmd->payload[1] = 0;
+  pkt->length = 3;
+
+  process_command_packet_authorized(mock_conn, pkt, true);
+  assert(s_mock_rw_bench_clear_calls == 1);
+  assert(s_mock_rw_bench_set_calls == 0);
+  assert(last_response_data[1] == 0);
+  printf("test_command_csp_rw_test_negative_and_stop PASS\n");
+}
+
+void test_command_csp_rw_test_rejects_and_errors(void)
+{
+  reset_mocks();
+  mock_current_mode = FM_NOMINAL;
+  csp_conn_t *mock_conn = NULL;
+  csp_packet_t *pkt = csp_buffer_get(0);
+
+  csp_command_packet_t *cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_RW_TEST;
+  cmd->payload[0] = 1;
+  cmd->payload[1] = 20;
+  pkt->length = 3;
+
+  /* Wrong mode -> result 2 */
+  process_command_packet_authorized(mock_conn, pkt, true);
+  assert(s_mock_rw_bench_set_calls == 0);
+  assert(last_response_data[1] == 2);
+
+  /* Outputs not active -> result 3 */
+  reset_mocks();
+  mock_current_mode = FM_DIAGNOSTIC;
+  s_mock_rw_bench_set_ok = false;
+  pkt = csp_buffer_get(0);
+  cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_RW_TEST;
+  cmd->payload[0] = 1;
+  cmd->payload[1] = 20;
+  pkt->length = 3;
+  process_command_packet_authorized(mock_conn, pkt, true);
+  assert(s_mock_rw_bench_set_calls == 1);
+  assert(last_response_data[1] == 3);
+
+  /* Unauthenticated -> no override, no response */
+  reset_mocks();
+  mock_current_mode = FM_DIAGNOSTIC;
+  pkt = csp_buffer_get(0);
+  cmd = (csp_command_packet_t *)pkt->data;
+  cmd->cmd_id = CMD_RW_TEST;
+  cmd->payload[0] = 1;
+  cmd->payload[1] = 20;
+  pkt->length = 3;
+  process_command_packet_authorized(mock_conn, pkt, false);
+  assert(s_mock_rw_bench_set_calls == 0);
+  assert(last_csp_sent == NULL);
+  printf("test_command_csp_rw_test_rejects_and_errors PASS\n");
+}
+
 /* ---- Text MODE name parsing ---- */
 
 void test_text_mode_name()
@@ -2551,6 +2656,9 @@ int main()
   test_command_payload_capture();
   test_command_csp_deploy();
   test_command_csp_deploy_fmm_error();
+  test_command_csp_rw_test_set();
+  test_command_csp_rw_test_negative_and_stop();
+  test_command_csp_rw_test_rejects_and_errors();
   test_command_gps_status();
   test_command_fault_list();
   test_command_sensor_reset();

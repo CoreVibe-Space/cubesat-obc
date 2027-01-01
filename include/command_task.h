@@ -29,7 +29,8 @@ typedef enum
   CMD_FW_UPLOAD_VERIFY = 22,  // CRC32 verify staging buffer
   CMD_FW_UPLOAD_COMMIT = 23,  // Program inactive flash slot from staging
   CMD_FW_UPLOAD_ABORT = 24,   // Cancel current upload
-  CMD_FW_BOOT_INFO = 25       // Query boot info (current slot, golden status)
+  CMD_FW_BOOT_INFO = 25,      // Query boot info (current slot, golden status)
+  CMD_RW_TEST = 26            // Bench-only reaction-wheel override (HW-017)
 } command_id_t;
 
 /* ── FW Upload sub-commands for START payload ─────────────────────── */
