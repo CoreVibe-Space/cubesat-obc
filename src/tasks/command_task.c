@@ -1,6 +1,7 @@
 #include "command_task.h"
 
 #include "FreeRTOS.h"
+#include "actuator_output.h"
 #include "bh1750.h"
 #include "boot_info.h"
 #include "data_layer.h"
@@ -114,6 +115,7 @@ static void cmd_solar_test(const char *cmd);
 static void cmd_sht31_test(const char *cmd);
 static void cmd_deployclear(const char *cmd);
 static void cmd_deploy(const char *cmd);
+static void cmd_rw_test(const char *cmd);
 
 /* ── Dispatch table ─────────────────────────────────────────────
  *
@@ -145,6 +147,7 @@ static const command_entry_t s_command_table[] = {
     {"SHT31_TEST", 10, cmd_sht31_test},
     {"RTC_TEST", 8, cmd_rtc_test},
     {"SETTIME ", 8, cmd_settime},
+    {"RW_TEST", 7, cmd_rw_test},
     /* ── GPS (GPSSTATS before GPS) ── */
     {"GPSSTATS", 7, cmd_gpsstats},
     {"CAPTURE", 7, cmd_capture},
@@ -501,6 +504,8 @@ static void cmd_help(const char *cmd)
   uart1_write_unsafe("[CMD] RTC_TEST            test DS3231 RTC\r\n");
   uart1_write_unsafe("[CMD] POWER_TEST          test INA219 bus power\r\n");
   uart1_write_unsafe("[CMD] SOLAR_TEST          test solar panel ADC\r\n");
+  uart1_write_unsafe("[CMD] RW_TEST <axis 1-3> <cmd -1..1>  bench RW duty (DIAGNOSTIC, 3 s)\r\n");
+  uart1_write_unsafe("[CMD] RW_TEST STOP        clear bench RW overrides\r\n");
   uart1_write_unsafe("[CMD] ── Misc ──\r\n");
   uart1_write_unsafe("[CMD] LOG [n]             dump recent event log (1-16, default 8)\r\n");
   uart1_write_unsafe("[CMD] SETTIME YYYY MM DD HH MM SS   set RTC\r\n");
@@ -839,6 +844,83 @@ static void cmd_sht31_test(const char *cmd)
     snprintf(buf, sizeof(buf), "[CMD] SHT31: no data\r\n");
   }
   uart1_puts_safe(buf);
+}
+
+/* ── RW_TEST (bench only) ─────────────────────────────────────── *
+ * Drives one reaction-wheel axis at a fixed signed duty in FM_DIAGNOSTIC
+ * for HW-017 bench validation. Controller writes for that axis are
+ * suppressed while the override is active; it is cleared on timeout,
+ * RW_TEST STOP, mode exit, or SAFE outputs. */
+
+#define RW_TEST_TIMEOUT_MS 3000u
+
+static bool s_rw_test_active = false;
+static TickType_t s_rw_test_deadline = 0;
+
+static void rw_test_check_timeout(void)
+{
+  if (s_rw_test_active && (int32_t)(xTaskGetTickCount() - s_rw_test_deadline) >= 0)
+  {
+    s_rw_test_active = false;
+    actuator_output_rw_bench_clear();
+    uart1_puts_safe("[CMD] RW_TEST: timeout, cleared\r\n");
+  }
+}
+
+static void cmd_rw_test(const char *cmd)
+{
+  const char *arg = cmd + 7;
+  while (*arg == ' ')
+  {
+    arg++;
+  }
+
+  if (strcasecmp(arg, "STOP") == 0)
+  {
+    actuator_output_rw_bench_clear();
+    s_rw_test_active = false;
+    uart1_puts_safe("[CMD] RW_TEST: cleared\r\n");
+    return;
+  }
+
+  char *end = NULL;
+  errno = 0;
+  long axis = strtol(arg, &end, 10);
+  if (end == arg || errno == ERANGE || axis < 1 || axis > 3 || *end != ' ')
+  {
+    uart1_puts_safe("[CMD] RW_TEST usage: RW_TEST <axis 1-3> <cmd -1..1> | RW_TEST STOP\r\n");
+    return;
+  }
+
+  const char *value_arg = end + 1;
+  char *vend = NULL;
+  float value = strtof(value_arg, &vend);
+  if (vend == value_arg || *vend != '\0')
+  {
+    uart1_puts_safe("[CMD] RW_TEST usage: RW_TEST <axis 1-3> <cmd -1..1> | RW_TEST STOP\r\n");
+    return;
+  }
+
+  if (fmm_get_mode() != FM_DIAGNOSTIC)
+  {
+    uart1_puts_safe("[CMD] RW_TEST: requires DIAGNOSTIC mode\r\n");
+    return;
+  }
+
+  if (!actuator_output_rw_bench_set((uint8_t)(axis - 1), value))
+  {
+    uart1_puts_safe("[CMD] RW_TEST: outputs not active\r\n");
+    return;
+  }
+
+  s_rw_test_active = true;
+  s_rw_test_deadline = xTaskGetTickCount() + pdMS_TO_TICKS(RW_TEST_TIMEOUT_MS);
+
+  char buf[80];
+  snprintf(buf, sizeof(buf), "[CMD] RW_TEST: axis=%ld cmd=%.2f (%u ms)\r\n", axis, (double)value,
+           (unsigned)RW_TEST_TIMEOUT_MS);
+  uart1_puts_safe(buf);
+  printf("[command_task] Text command: RW_TEST axis=%ld cmd=%.2f\r\n", axis, (double)value);
 }
 
 /* ── Deploy ───────────────────────────────────────────────────── */
@@ -1478,6 +1560,7 @@ void vCommandTask(void *pvParameters)
         process_text_command(text_line);
       }
     }
+    rw_test_check_timeout();
 #endif
 
     // 3. Accept a connection

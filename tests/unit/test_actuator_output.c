@@ -480,6 +480,71 @@ static void test_safe_latch_blocks_stale_reenable(void)
   printf("  PASS T-AO-12 SAFE latch blocks stale re-enable\n");
 }
 
+/* ------------------------------------------------------------------ */
+/* T-AO-13 bench override (RW_TEST)                                    */
+/* ------------------------------------------------------------------ */
+
+static void test_rw_bench_override(void)
+{
+  reset_mocks();
+  CHECK(actuator_output_init() == 0, "init ok");
+  reset_mocks();
+
+  /* Not active before the mode enables the RW group. */
+  CHECK(!actuator_output_rw_bench_set(0, 0.5f), "bench_set refused while inactive");
+  CHECK(s_rw_duty_calls[0] == 0, "no PWM write while inactive");
+
+  actuator_output_mode_apply(FM_DIAGNOSTIC);
+  reset_mocks();
+
+  CHECK(actuator_output_rw_bench_set(0, 0.25f), "bench_set accepted in DIAGNOSTIC");
+  CHECK(s_pin_level[RW1_DIR_PIN] == false, "bench +cmd -> DIR low");
+  CHECK(FPEQ(s_rw_duty[0], 0.25f), "bench +cmd -> duty = cmd");
+
+  /* Controller writes for the overridden axis are suppressed ... */
+  int before = s_rw_duty_calls[0];
+  actuator_output_rw_set(0, 0.9f);
+  CHECK(s_rw_duty_calls[0] == before, "controller write ignored on bench axis");
+  CHECK(FPEQ(s_rw_duty[0], 0.25f), "bench duty retained");
+
+  /* ... while other axes stay under controller control. */
+  actuator_output_rw_set(1, 0.5f);
+  CHECK(FPEQ(s_rw_duty[1], 0.5f), "other axis still follows controller");
+
+  /* Negative bench command maps like the controller convention. */
+  CHECK(actuator_output_rw_bench_set(2, -0.25f), "bench_set negative accepted");
+  CHECK(s_pin_level[RW3_DIR_PIN] == true, "bench -cmd -> DIR high");
+  CHECK(FPEQ(s_rw_duty[2], 0.75f), "bench -cmd -> duty = 1-|c|");
+
+  /* Clear zeroes the overridden axes and returns control to the controller. */
+  actuator_output_rw_bench_clear();
+  CHECK(s_pin_level[RW1_DIR_PIN] == false, "clear -> DIR low");
+  CHECK(FPEQ(s_rw_duty[0], 0.0f), "clear -> duty 0");
+  CHECK(s_pin_level[RW3_DIR_PIN] == false, "clear -> DIR2 low");
+  CHECK(FPEQ(s_rw_duty[2], 0.0f), "clear -> duty2 0");
+  actuator_output_rw_set(0, 0.6f);
+  CHECK(FPEQ(s_rw_duty[0], 0.6f), "controller resumes after clear");
+
+  /* Leaving the RW mode clears a live override. */
+  CHECK(actuator_output_rw_bench_set(0, 0.4f), "bench_set again");
+  actuator_output_mode_apply(FM_DETUMBLE);
+  reset_mocks();
+  actuator_output_mode_apply(FM_DIAGNOSTIC);
+  actuator_output_rw_set(0, 0.3f);
+  CHECK(FPEQ(s_rw_duty[0], 0.3f), "override cleared when group disabled");
+
+  /* SAFE clears a live override too. */
+  CHECK(actuator_output_rw_bench_set(0, 0.4f), "bench_set before SAFE");
+  safety_outputs_apply();
+  actuator_output_clear_safe_latch();
+  reset_mocks();
+  actuator_output_mode_apply(FM_DIAGNOSTIC);
+  actuator_output_rw_set(0, 0.2f);
+  CHECK(FPEQ(s_rw_duty[0], 0.2f), "override cleared by SAFE outputs");
+
+  printf("  PASS T-AO-13 bench override\n");
+}
+
 int main(void)
 {
   printf("=== Actuator output tests ===\n");
@@ -495,6 +560,7 @@ int main(void)
   test_safety_outputs_order();
   test_nonfinite_infinities_and_mtq_bound();
   test_safe_latch_blocks_stale_reenable();
+  test_rw_bench_override();
 
   if (g_failures == 0)
   {

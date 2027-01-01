@@ -381,6 +381,27 @@ bool post_is_critical_fail(const post_record_t *record)
   return false;
 }
 
+/* Mock actuator_output bench override (RW_TEST) */
+#include "actuator_output.h"
+static bool s_mock_rw_bench_set_ok = true;
+static int s_mock_rw_bench_set_calls = 0;
+static uint8_t s_mock_rw_bench_axis = 0xFF;
+static float s_mock_rw_bench_value = 0.0f;
+static int s_mock_rw_bench_clear_calls = 0;
+
+bool actuator_output_rw_bench_set(uint8_t axis, float command)
+{
+  s_mock_rw_bench_set_calls++;
+  s_mock_rw_bench_axis = axis;
+  s_mock_rw_bench_value = command;
+  return s_mock_rw_bench_set_ok;
+}
+
+void actuator_output_rw_bench_clear(void)
+{
+  s_mock_rw_bench_clear_calls++;
+}
+
 // Forward declaration of the text command runner (defined in command_task_test.c)
 void test_run_text_command(const char *cmd);
 
@@ -491,6 +512,11 @@ void reset_mocks()
   mock_fault_level = FAULT_LEVEL_NONE;
   mock_boot_status_valid = false;
   memset(&mock_boot_status, 0, sizeof(mock_boot_status));
+  s_mock_rw_bench_set_ok = true;
+  s_mock_rw_bench_set_calls = 0;
+  s_mock_rw_bench_axis = 0xFF;
+  s_mock_rw_bench_value = 0.0f;
+  s_mock_rw_bench_clear_calls = 0;
 }
 
 void test_command_echo()
@@ -1635,6 +1661,85 @@ void test_text_solar_test_fail(void)
   printf("test_text_solar_test_fail PASS\n");
 }
 
+void test_text_rw_test_set(void)
+{
+  test_clear_uart_output();
+  reset_mocks();
+  mock_current_mode = FM_DIAGNOSTIC;
+
+  test_run_text_command("RW_TEST 2 0.25");
+  const char *out = test_get_uart_output();
+
+  assert(s_mock_rw_bench_set_calls == 1);
+  assert(s_mock_rw_bench_axis == 1);
+  assert(s_mock_rw_bench_value == 0.25f);
+  assert(strstr(out, "RW_TEST: axis=2 cmd=0.25") != NULL);
+  printf("test_text_rw_test_set PASS\n");
+}
+
+void test_text_rw_test_requires_diagnostic(void)
+{
+  test_clear_uart_output();
+  reset_mocks();
+  mock_current_mode = FM_NOMINAL;
+
+  test_run_text_command("RW_TEST 1 0.5");
+  const char *out = test_get_uart_output();
+
+  assert(s_mock_rw_bench_set_calls == 0);
+  assert(strstr(out, "requires DIAGNOSTIC mode") != NULL);
+  printf("test_text_rw_test_requires_diagnostic PASS\n");
+}
+
+void test_text_rw_test_not_active(void)
+{
+  test_clear_uart_output();
+  reset_mocks();
+  mock_current_mode = FM_DIAGNOSTIC;
+  s_mock_rw_bench_set_ok = false;
+
+  test_run_text_command("RW_TEST 3 -0.4");
+  const char *out = test_get_uart_output();
+
+  assert(s_mock_rw_bench_set_calls == 1);
+  assert(s_mock_rw_bench_axis == 2);
+  assert(strstr(out, "outputs not active") != NULL);
+  printf("test_text_rw_test_not_active PASS\n");
+}
+
+void test_text_rw_test_stop(void)
+{
+  test_clear_uart_output();
+  reset_mocks();
+
+  test_run_text_command("RW_TEST STOP");
+  const char *out = test_get_uart_output();
+
+  assert(s_mock_rw_bench_clear_calls == 1);
+  assert(strstr(out, "RW_TEST: cleared") != NULL);
+  printf("test_text_rw_test_stop PASS\n");
+}
+
+void test_text_rw_test_invalid_usage(void)
+{
+  const char *out = run_cmd("RW_TEST");
+  assert(strstr(out, "RW_TEST usage") != NULL);
+  assert(s_mock_rw_bench_set_calls == 0);
+
+  out = run_cmd("RW_TEST 0 0.5");
+  assert(strstr(out, "RW_TEST usage") != NULL);
+  assert(s_mock_rw_bench_set_calls == 0);
+
+  out = run_cmd("RW_TEST 4 0.5");
+  assert(strstr(out, "RW_TEST usage") != NULL);
+  assert(s_mock_rw_bench_set_calls == 0);
+
+  out = run_cmd("RW_TEST 1 fast");
+  assert(strstr(out, "RW_TEST usage") != NULL);
+  assert(s_mock_rw_bench_set_calls == 0);
+  printf("test_text_rw_test_invalid_usage PASS\n");
+}
+
 void test_text_sht31_test(void)
 {
   test_clear_uart_output();
@@ -2553,6 +2658,11 @@ int main()
   test_text_power_test_fail();
   test_text_solar_test();
   test_text_solar_test_fail();
+  test_text_rw_test_set();
+  test_text_rw_test_requires_diagnostic();
+  test_text_rw_test_not_active();
+  test_text_rw_test_stop();
+  test_text_rw_test_invalid_usage();
   test_text_sht31_test();
   test_text_rtc_test();
 
