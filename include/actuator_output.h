@@ -91,9 +91,10 @@ extern "C"
   /**
    * @brief Bench-only override: drive one reaction-wheel axis directly.
    *
-   * Sets a fixed signed command on @p axis and suppresses controller writes
-   * (`actuator_output_rw_set`) for that axis until the RW group is disabled
-   * or a SAFE output state is applied.
+   * The first call claims every RW axis at zero and suppresses controller
+   * writes (`actuator_output_rw_set`) on all axes until the RW group is
+   * disabled or a SAFE output state is applied; @p axis is then driven with
+   * @p command. Later calls just update @p axis.
    *
    * @param axis    0..2
    * @param command Signed command in [-1, 1] (clamped; non-finite -> 0).

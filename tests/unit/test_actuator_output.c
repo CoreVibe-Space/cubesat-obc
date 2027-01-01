@@ -501,15 +501,15 @@ static void test_rw_bench_override(void)
   CHECK(s_pin_level[RW1_DIR_PIN] == false, "bench +cmd -> DIR low");
   CHECK(FPEQ(s_rw_duty[0], 0.25f), "bench +cmd -> duty = cmd");
 
-  /* Controller writes for the overridden axis are suppressed ... */
+  /* First bench command claims all axes: controller writes are suppressed on
+   * every axis and the untouched axes are held at zero. */
   int before = s_rw_duty_calls[0];
   actuator_output_rw_set(0, 0.9f);
   CHECK(s_rw_duty_calls[0] == before, "controller write ignored on bench axis");
   CHECK(FPEQ(s_rw_duty[0], 0.25f), "bench duty retained");
-
-  /* ... while other axes stay under controller control. */
   actuator_output_rw_set(1, 0.5f);
-  CHECK(FPEQ(s_rw_duty[1], 0.5f), "other axis still follows controller");
+  CHECK(FPEQ(s_rw_duty[1], 0.0f), "untouched axis claimed at zero");
+  CHECK(FPEQ(s_rw_duty[2], 0.0f), "third axis claimed at zero");
 
   /* Negative bench command maps like the controller convention. */
   CHECK(actuator_output_rw_bench_set(2, -0.25f), "bench_set negative accepted");

@@ -259,7 +259,16 @@ bool actuator_output_rw_bench_set(uint8_t axis, float command)
   {
     command = -1.0f;
   }
-  s_rw_bench_active[axis] = true;
+  /* The first bench command claims every RW axis at zero so the attitude
+   * controller cannot drive any motor while the bench holds control. */
+  for (uint8_t i = 0; i < ACTUATOR_AXES; i++)
+  {
+    if (!s_rw_bench_active[i])
+    {
+      s_rw_bench_active[i] = true;
+      command_axis(s_rw_dir_pins[i], i, 0.0f, pwm_hal_rw_set_duty);
+    }
+  }
   command_axis(s_rw_dir_pins[axis], axis, command, pwm_hal_rw_set_duty);
   return true;
 }
