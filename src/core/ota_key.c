@@ -13,9 +13,9 @@
 
 #ifdef BOOTLOADER_TRACE
 extern void bootloader_trace_hook(uint32_t tag, uint32_t value);
-#define OTA_KEY_TRACE(tag, value) bootloader_trace_hook((tag), (value))
+  #define OTA_KEY_TRACE(tag, value) bootloader_trace_hook((tag), (value))
 #else
-#define OTA_KEY_TRACE(tag, value) ((void)0)
+  #define OTA_KEY_TRACE(tag, value) ((void)0)
 #endif
 
 static bool fp_is_blank(const uint8_t fp[OTA_KEY_FINGERPRINT_SIZE])
@@ -39,8 +39,7 @@ static bool fp_is_blank(const uint8_t fp[OTA_KEY_FINGERPRINT_SIZE])
 size_t ota_key_record_encode(const uint8_t fp[OTA_KEY_FINGERPRINT_SIZE], uint8_t *sector,
                              size_t sector_len)
 {
-  if ((fp == NULL) || (sector == NULL) || (sector_len < OTA_KEY_SECTOR_SIZE) ||
-      fp_is_blank(fp))
+  if ((fp == NULL) || (sector == NULL) || (sector_len < OTA_KEY_SECTOR_SIZE) || fp_is_blank(fp))
   {
     return 0u;
   }

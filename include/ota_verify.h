@@ -69,12 +69,12 @@ extern "C"
 
   typedef struct
   {
-    uint16_t major;         /**< Signed major version              */
-    uint16_t minor;         /**< Signed minor version              */
-    uint16_t rollback;      /**< Signed monotonic rollback version */
-    bool has_rollback;      /**< true when the VERSION item has rollback */
-    uint32_t payload_size;  /**< Bytes covered by LOAD_MAP (before block)  */
-    uint32_t block_size;    /**< Signature block size in bytes     */
+    uint16_t major;        /**< Signed major version              */
+    uint16_t minor;        /**< Signed minor version              */
+    uint16_t rollback;     /**< Signed monotonic rollback version */
+    bool has_rollback;     /**< true when the VERSION item has rollback */
+    uint32_t payload_size; /**< Bytes covered by LOAD_MAP (before block)  */
+    uint32_t block_size;   /**< Signature block size in bytes     */
     uint8_t key_fingerprint[OTA_VERIFY_FINGERPRINT_SIZE]; /**< SHA-256 of raw pubkey */
   } ota_image_info_t;
 

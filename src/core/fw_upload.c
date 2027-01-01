@@ -15,7 +15,7 @@
 
 #include "boot_info.h"
 #include "boot_meta.h"
-#include "crc32.h"          /* CRC-32/ISO-HDLC for slot metadata (bootloader) */
+#include "crc32.h"         /* CRC-32/ISO-HDLC for slot metadata (bootloader) */
 #include "csp/csp_crc32.h" /* CSP CRC32 (CRC-32C) for upload protocol */
 #include "internal_flash_layout.h"
 #include "ota_key.h"
@@ -61,8 +61,7 @@ static int staging_read(void *ctx, uint32_t offset, uint8_t *buf,
                         uint32_t len)  // NOLINT(readability-non-const-parameter)
 {
   (void)ctx;
-  if ((buf == NULL) || (offset > s_upload.total_size) ||
-      (len > (s_upload.total_size - offset)))
+  if ((buf == NULL) || (offset > s_upload.total_size) || (len > (s_upload.total_size - offset)))
   {
     return -1;
   }
@@ -312,8 +311,7 @@ int fw_upload_commit(void)
    * FreeRTOS heap (a ~477 KB image exceeds the 128 KB heap). */
   const uint32_t image_size = s_upload.total_size;
   /* Erase/program alignment: erase is sector aligned, program is page aligned. */
-  const uint32_t aligned_size =
-      (image_size + FLASH_SECTOR_SIZE - 1u) & ~(FLASH_SECTOR_SIZE - 1u);
+  const uint32_t aligned_size = (image_size + FLASH_SECTOR_SIZE - 1u) & ~(FLASH_SECTOR_SIZE - 1u);
 
   /* Re-check the staged CRC before erasing anything (staging must not change
    * between verification and commit), and compute the slot metadata CRC with

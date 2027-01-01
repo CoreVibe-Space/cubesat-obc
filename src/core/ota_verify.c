@@ -14,9 +14,9 @@
 
 #ifdef BOOTLOADER_TRACE
 extern void bootloader_trace_hook(uint32_t tag, uint32_t value);
-#define OTA_VERIFY_TRACE(tag, value) bootloader_trace_hook((tag), (value))
+  #define OTA_VERIFY_TRACE(tag, value) bootloader_trace_hook((tag), (value))
 #else
-#define OTA_VERIFY_TRACE(tag, value) ((void)0)
+  #define OTA_VERIFY_TRACE(tag, value) ((void)0)
 #endif
 
 /* PICOBIN format constants (see pico-sdk boot/picobin.h). */
@@ -52,8 +52,7 @@ typedef struct
 
 static uint32_t rd32le(const uint8_t *p)
 {
-  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
-         ((uint32_t)p[3] << 24);
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 static void wr32le(uint8_t *p, uint32_t v)
@@ -142,13 +141,13 @@ static ota_verify_status_t parse_block(const uint8_t *block, uint32_t block_word
   {
     return OTA_VERIFY_ERR_BLOCK_FORMAT;
   }
-  if (rd32le(block + ((block_words - 1u) * 4u)) != PICOBIN_MARKER_END)
+  if (rd32le(block + ((size_t)(block_words - 1u) * 4u)) != PICOBIN_MARKER_END)
   {
     return OTA_VERIFY_ERR_BLOCK_FORMAT;
   }
 
   const uint32_t last_idx = block_words - 3u;
-  const uint32_t last_header = rd32le(block + (last_idx * 4u));
+  const uint32_t last_header = rd32le(block + ((size_t)last_idx * 4u));
   if ((last_header & 0xffu) != PICOBIN_ITEM_LAST)
   {
     return OTA_VERIFY_ERR_BLOCK_FORMAT;
@@ -169,7 +168,7 @@ static ota_verify_status_t parse_block(const uint8_t *block, uint32_t block_word
   uint32_t idx = 1u;
   while (idx < last_idx)
   {
-    const uint32_t header = rd32le(block + (idx * 4u));
+    const uint32_t header = rd32le(block + ((size_t)idx * 4u));
     const uint32_t type = header & 0xffu;
     uint32_t size_words = 0u;
     if (!decode_item_size(header, &size_words))
@@ -231,7 +230,7 @@ static ota_verify_status_t parse_block(const uint8_t *block, uint32_t block_word
       {
         return OTA_VERIFY_ERR_BLOCK_FORMAT;
       }
-      const uint32_t major_minor = rd32le(block + ((idx + 1u) * 4u));
+      const uint32_t major_minor = rd32le(block + ((size_t)(idx + 1u) * 4u));
       out->major = (uint16_t)(major_minor >> 16);
       out->minor = (uint16_t)(major_minor & 0xffffu);
       const uint32_t otp_rows = header >> 24;
@@ -243,7 +242,7 @@ static ota_verify_status_t parse_block(const uint8_t *block, uint32_t block_word
         {
           return OTA_VERIFY_ERR_BLOCK_FORMAT;
         }
-        out->rollback = (uint16_t)(rd32le(block + ((idx + 2u) * 4u)) & 0xffffu);
+        out->rollback = (uint16_t)(rd32le(block + ((size_t)(idx + 2u) * 4u)) & 0xffffu);
         out->has_rollback = true;
       }
       else if (size_words != expected_size)
@@ -272,7 +271,7 @@ static ota_verify_status_t parse_block(const uint8_t *block, uint32_t block_word
       out->num_entries = num_entries;
       for (uint32_t i = 0u; i < num_entries; i++)
       {
-        const uint32_t base = idx + 1u + (i * 3u);
+        const size_t base = (size_t)idx + 1u + ((size_t)i * 3u);
         out->entries[i].storage_raw = rd32le(block + (base * 4u));
         out->entries[i].runtime = rd32le(block + ((base + 1u) * 4u));
         out->entries[i].size = rd32le(block + ((base + 2u) * 4u));
@@ -291,7 +290,7 @@ static ota_verify_status_t parse_block(const uint8_t *block, uint32_t block_word
       {
         return OTA_VERIFY_ERR_UNSUPPORTED;
       }
-      const uint32_t words_to_hash = rd32le(block + ((idx + 1u) * 4u));
+      const uint32_t words_to_hash = rd32le(block + ((size_t)(idx + 1u) * 4u));
       if (words_to_hash != (idx + 2u))
       {
         return OTA_VERIFY_ERR_HASH_DEF;
@@ -318,8 +317,8 @@ static ota_verify_status_t parse_block(const uint8_t *block, uint32_t block_word
       }
       for (uint32_t i = 0u; i < 16u; i++)
       {
-        wr32le(&out->pubkey[i * 4u], rd32le(block + ((idx + 1u + i) * 4u)));
-        wr32le(&out->signature[i * 4u], rd32le(block + ((idx + 17u + i) * 4u)));
+        wr32le(&out->pubkey[(size_t)i * 4u], rd32le(block + ((size_t)(idx + 1u + i) * 4u)));
+        wr32le(&out->signature[(size_t)i * 4u], rd32le(block + ((size_t)(idx + 17u + i) * 4u)));
       }
       out->sig_index = idx;
       sig_seen = true;
@@ -333,7 +332,7 @@ static ota_verify_status_t parse_block(const uint8_t *block, uint32_t block_word
       }
       for (uint32_t i = 0u; i < 8u; i++)
       {
-        wr32le(&out->hash_value[i * 4u], rd32le(block + ((idx + 1u + i) * 4u)));
+        wr32le(&out->hash_value[(size_t)i * 4u], rd32le(block + ((size_t)(idx + 1u + i) * 4u)));
       }
       out->hash_value_index = idx;
       out->has_hash_value = true;
@@ -435,8 +434,8 @@ static ota_verify_status_t hash_payload(void *ctx, ota_read_fn read_fn,
       payload_offset += take;
       hashed_payload += take;
       remaining -= take;
-      if ((hashed_payload == 1024u) || (hashed_payload == 102400u) ||
-          (hashed_payload == 307200u) || (hashed_payload == 460800u))
+      if ((hashed_payload == 1024u) || (hashed_payload == 102400u) || (hashed_payload == 307200u) ||
+          (hashed_payload == 460800u))
       {
         OTA_VERIFY_TRACE(92u, hashed_payload);
       }
@@ -450,7 +449,7 @@ static ota_verify_status_t hash_payload(void *ctx, ota_read_fn read_fn,
   }
 
   OTA_VERIFY_TRACE(93u, 0u);
-  ota_sha256_update(&sha, block, parsed->hash_words * 4u);
+  ota_sha256_update(&sha, block, (size_t)parsed->hash_words * 4u);
   OTA_VERIFY_TRACE(94u, 0u);
   ota_sha256_final(&sha, digest);
   OTA_VERIFY_TRACE(95u, 0u);
@@ -497,8 +496,7 @@ ota_verify_status_t ota_verify_reader(void *ctx, ota_read_fn read_fn, uint32_t t
   }
   const uint32_t block_words = ((last_header >> 8) & 0xffffu) + 4u;
   const uint32_t block_size = block_words * 4u;
-  if ((block_size < 32u) || (block_size > OTA_VERIFY_BLOCK_MAX_BYTES) ||
-      (block_size > total_size))
+  if ((block_size < 32u) || (block_size > OTA_VERIFY_BLOCK_MAX_BYTES) || (block_size > total_size))
   {
     return OTA_VERIFY_ERR_BLOCK_FORMAT;
   }
@@ -510,11 +508,11 @@ ota_verify_status_t ota_verify_reader(void *ctx, ota_read_fn read_fn, uint32_t t
     return OTA_VERIFY_ERR_READ;
   }
   OTA_VERIFY_TRACE(82u, block_size);
-  if (rd32le(block + ((block_words - 1u) * 4u)) != PICOBIN_MARKER_END)
+  if (rd32le(block + ((size_t)(block_words - 1u) * 4u)) != PICOBIN_MARKER_END)
   {
     return OTA_VERIFY_ERR_BLOCK_FORMAT;
   }
-  if (rd32le(block + ((block_words - 3u) * 4u)) != last_header)
+  if (rd32le(block + ((size_t)(block_words - 3u) * 4u)) != last_header)
   {
     return OTA_VERIFY_ERR_BLOCK_FORMAT;
   }
@@ -552,9 +550,8 @@ ota_verify_status_t ota_verify_reader(void *ctx, ota_read_fn read_fn, uint32_t t
   }
 
   OTA_VERIFY_TRACE(87u, 0u);
-  const int ecc_ok =
-      uECC_verify(parsed.pubkey, digest, OTA_SHA256_DIGEST_SIZE, parsed.signature,
-                  uECC_secp256k1());
+  const int ecc_ok = uECC_verify(parsed.pubkey, digest, OTA_SHA256_DIGEST_SIZE, parsed.signature,
+                                 uECC_secp256k1());
   OTA_VERIFY_TRACE(88u, (uint32_t)ecc_ok);
   if (ecc_ok != 1)
   {

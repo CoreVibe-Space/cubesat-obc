@@ -9,9 +9,9 @@
 
 #ifdef BOOTLOADER_TRACE
 extern void bootloader_trace_hook(uint32_t tag, uint32_t value);
-#define OTA_POLICY_TRACE(tag, value) bootloader_trace_hook((tag), (value))
+  #define OTA_POLICY_TRACE(tag, value) bootloader_trace_hook((tag), (value))
 #else
-#define OTA_POLICY_TRACE(tag, value) ((void)0)
+  #define OTA_POLICY_TRACE(tag, value) ((void)0)
 #endif
 
 ota_policy_status_t ota_policy_check_image(const uint8_t *image, uint32_t image_size,

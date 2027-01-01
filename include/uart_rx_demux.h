@@ -41,7 +41,7 @@ extern "C"
 
   typedef struct
   {
-    uint8_t mode; /**< 0 = text, 1 = KISS (internal state) */
+    uint8_t mode;             /**< 0 = text, 1 = KISS (internal state) */
     uint8_t kiss_has_payload; /**< non-FEND bytes forwarded in current KISS frame */
     char line[UART_RX_DEMUX_LINE_MAX];
     size_t line_len;
