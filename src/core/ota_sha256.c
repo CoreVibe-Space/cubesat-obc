@@ -9,9 +9,9 @@
 
 #ifdef BOOTLOADER_TRACE
 extern void bootloader_trace_hook(uint32_t tag, uint32_t value);
-#define OTA_SHA_TRACE(tag, value) bootloader_trace_hook((tag), (value))
+  #define OTA_SHA_TRACE(tag, value) bootloader_trace_hook((tag), (value))
 #else
-#define OTA_SHA_TRACE(tag, value) ((void)0)
+  #define OTA_SHA_TRACE(tag, value) ((void)0)
 #endif
 
 static const uint32_t s_k[64] = {
@@ -44,9 +44,8 @@ static void sha256_transform(ota_sha256_ctx_t *ctx, const uint8_t block[OTA_SHA2
   uint32_t w[64];
   for (uint32_t i = 0; i < 16u; i++)
   {
-    const uint8_t *p = block + (i * 4u);
-    w[i] = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) |
-           (uint32_t)p[3];
+    const uint8_t *p = block + ((size_t)i * 4u);
+    w[i] = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
   }
   for (uint32_t i = 16u; i < 64u; i++)
   {
@@ -175,10 +174,11 @@ void ota_sha256_final(ota_sha256_ctx_t *ctx, uint8_t out[OTA_SHA256_DIGEST_SIZE]
 
   for (uint32_t i = 0u; i < 8u; i++)
   {
-    out[i * 4u] = (uint8_t)(ctx->state[i] >> 24);
-    out[(i * 4u) + 1u] = (uint8_t)(ctx->state[i] >> 16);
-    out[(i * 4u) + 2u] = (uint8_t)(ctx->state[i] >> 8);
-    out[(i * 4u) + 3u] = (uint8_t)ctx->state[i];
+    const size_t off = (size_t)i * 4u;
+    out[off] = (uint8_t)(ctx->state[i] >> 24);
+    out[off + 1u] = (uint8_t)(ctx->state[i] >> 16);
+    out[off + 2u] = (uint8_t)(ctx->state[i] >> 8);
+    out[off + 3u] = (uint8_t)ctx->state[i];
   }
   memset(ctx, 0, sizeof(*ctx));
 }
